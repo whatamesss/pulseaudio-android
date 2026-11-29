@@ -11,12 +11,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withTimeoutOrNull
 import us.foxtek.pulseserver.proto.PASampleFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "AudioPlayer"
 
@@ -263,12 +263,22 @@ class AudioPlayer(
         pcmQueue?.clear()
         pcmQueue = null
 
+        // Silence the output before waiting for the writer. A worker blocked
+        // inside AudioTrack.write() would otherwise keep playing until its
+        // buffer drains, even though stop() was already called.
+        track?.let {
+            try {
+                it.pause()
+                it.flush()
+            } catch (e: Exception) {
+                Log.w(TAG, "stop track: ${e.message}")
+            }
+        }
+
         val job = playbackJob
         playbackJob = null
-        job?.cancel()
-
         if (job != null) {
-            runBlocking { withTimeoutOrNull(1_000L) { job.join() } }
+            cancelAndAwait(job, 1_000L)
         }
 
         // The worker releases the track itself if it was inside write() when
@@ -280,8 +290,19 @@ class AudioPlayer(
     private fun stopWorker() {
         val job = playbackJob ?: return
         playbackJob = null
+        cancelAndAwait(job, 1_000L)
+    }
+
+    /**
+     * Cancel [job] and wait for it without suspending. A plain [Job.join]
+     * inside runBlocking would inherit a cancelled caller and return before
+     * the worker released AudioTrack, which left audio playing after Stop.
+     */
+    private fun cancelAndAwait(job: Job, timeoutMs: Long) {
+        val latch = CountDownLatch(1)
+        job.invokeOnCompletion { latch.countDown() }
         job.cancel()
-        runBlocking { withTimeoutOrNull(1_000L) { job.join() } }
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
     }
 
     @Synchronized

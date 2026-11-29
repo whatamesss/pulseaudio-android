@@ -6,6 +6,10 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -146,9 +150,35 @@ class AudioPlayerTest {
         player.stop()
 
         verify { track.pause() }
+        verify { track.flush() }
         verify { track.setVolume(1f) }
         verify { track.setVolume(0f) }
         verify { track.stop() }
+        verify { track.release() }
+    }
+
+    @Test
+    fun stopReleasesTrackWhenCalledFromCancelledCoroutine() {
+        val track = mockk<AudioTrack>(relaxed = true)
+        every { track.pause() } just runs
+        every { track.flush() } just runs
+        every { track.stop() } just runs
+        every { track.release() } just runs
+
+        val player = AudioPlayer(44_100, 1, PASampleFormat.S16LE)
+        setPrivateTrack(player, track)
+        setPrivateJob(player, Job())
+
+        runBlocking {
+            val job = launch {
+                cancel()
+                player.stop()
+            }
+            job.join()
+        }
+
+        verify { track.pause() }
+        verify { track.flush() }
         verify { track.release() }
     }
 
@@ -189,5 +219,11 @@ class AudioPlayerTest {
         val f = AudioPlayer::class.java.getDeclaredField("track")
         f.isAccessible = true
         f.set(player, track)
+    }
+
+    private fun setPrivateJob(player: AudioPlayer, job: Job) {
+        val f = AudioPlayer::class.java.getDeclaredField("playbackJob")
+        f.isAccessible = true
+        f.set(player, job)
     }
 }

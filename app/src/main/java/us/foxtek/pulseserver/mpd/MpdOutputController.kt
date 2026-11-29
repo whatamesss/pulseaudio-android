@@ -4,43 +4,53 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Keeps the configured MPD output in sync with the server lifecycle: enabled
  * while the PulseAudio server runs, disabled once it stops.
+ *
+ * Commands run on a private IO scope instead of the service lifecycle, so a
+ * slow or unreachable MPD host cannot block the Stop button or cancel the
+ * disable when the service shuts down.
  */
 class MpdOutputController(
     private val context: Context,
-    private val scope: CoroutineScope,
 ) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
     private var active = false
 
     fun enable() {
         val config = MpdPreferences.load(context)
         if (!config.isConfigured) return
         active = true
-        scope.launch(Dispatchers.IO) {
-            MpdClient.setOutputEnabled(config, true)
-                .onFailure { Log.w(TAG, "MPD enable failed for '${config.outputName}'", it) }
-        }
+        apply(config, true)
     }
 
-    /**
-     * Runs before the server socket is closed so MPD stops writing into a dead
-     * tunnel. Bounded by [MpdClient]'s socket timeouts.
-     */
     fun disable() {
         if (!active) return
         active = false
         val config = MpdPreferences.load(context)
         if (!config.isConfigured) return
-        runBlocking {
-            withContext(Dispatchers.IO) {
-                MpdClient.setOutputEnabled(config, false)
-                    .onFailure { Log.w(TAG, "MPD disable failed for '${config.outputName}'", it) }
+        apply(config, false)
+    }
+
+    private fun apply(config: MpdPreferences.Config, enabled: Boolean) {
+        scope.launch {
+            mutex.withLock {
+                MpdClient.setOutputEnabled(config, enabled)
+                    .onFailure {
+                        val action = if (enabled) "enable" else "disable"
+                        Log.w(
+                            TAG,
+                            "MPD $action failed for '${config.outputName}'",
+                            it
+                        )
+                    }
             }
         }
     }

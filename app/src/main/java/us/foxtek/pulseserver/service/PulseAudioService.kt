@@ -54,7 +54,7 @@ class PulseAudioService : LifecycleService() {
     // The native protocol multiplexes all streams for a client over one socket.
     // Allow a single client at a time so two devices cannot fight over playback.
     private val activeClient = AtomicReference<Socket?>(null)
-    private val mpdOutput by lazy { MpdOutputController(this, lifecycleScope) }
+    private val mpdOutput by lazy { MpdOutputController(this) }
 
     // ─── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -153,12 +153,19 @@ class PulseAudioService : LifecycleService() {
     }
 
     fun stopServer() {
-        mpdOutput.disable()
-        serverJob?.cancel()
+        val job = serverJob
         serverJob = null
+        job?.cancel()
+
+        // Close the sockets first so the client handler reaches its cleanup and
+        // silences AudioTrack immediately. MPD shutdown can take a socket
+        // timeout, so it must not delay the audio stop.
         runCatching { serverSocket?.close() }
         serverSocket = null
         activeClient.getAndSet(null)?.let { runCatching { it.close() } }
+
+        mpdOutput.disable()
+
         state = ServerState.Idle
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
