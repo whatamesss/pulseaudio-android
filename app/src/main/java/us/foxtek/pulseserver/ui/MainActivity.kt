@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.IBinder
 import android.view.inputmethod.EditorInfo
 import android.widget.SeekBar
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -42,6 +43,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(
+            if (AppearancePreferences.isDark(this)) {
+                AppCompatDelegate.MODE_NIGHT_YES
+            } else {
+                AppCompatDelegate.MODE_NIGHT_NO
+            }
+        )
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -58,12 +66,12 @@ class MainActivity : AppCompatActivity() {
         binding.etMpdOutput.setText(mpd.outputName)
 
         val bufferMillis = BufferPreferences.load(this)
-        binding.sbBuffer.max = AudioBuffer.MAX_MILLIS
-        binding.sbBuffer.progress = bufferMillis
+        binding.sbBuffer.max = AudioBuffer.MAX_MILLIS / AudioBuffer.STEP_MILLIS
+        binding.sbBuffer.progress = AudioBuffer.stepsForMillis(bufferMillis)
         updateBufferLabel(bufferMillis)
         binding.sbBuffer.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val millis = AudioBuffer.clampMillis(progress)
+                val millis = AudioBuffer.millisForStep(progress)
                 BufferPreferences.save(this@MainActivity, millis)
                 updateBufferLabel(millis)
             }
@@ -72,6 +80,18 @@ class MainActivity : AppCompatActivity() {
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
+
+        binding.swDarkMode.isChecked = AppearancePreferences.isDark(this)
+        binding.swDarkMode.setOnCheckedChangeListener { _, dark ->
+            AppearancePreferences.setDark(this, dark)
+            AppCompatDelegate.setDefaultNightMode(
+                if (dark) {
+                    AppCompatDelegate.MODE_NIGHT_YES
+                } else {
+                    AppCompatDelegate.MODE_NIGHT_NO
+                }
+            )
+        }
 
         // Save port when user confirms via keyboard "Done" action
         binding.etPort.setOnEditorActionListener { _, actionId, _ ->

@@ -9,7 +9,20 @@ object AudioBuffer {
     const val MAX_MILLIS = 3_000
     const val DEFAULT_MILLIS = 1_000
 
+    /** The buffer slider moves in this many milliseconds per step. */
+    const val STEP_MILLIS = 10
+
     fun clampMillis(millis: Int): Int = millis.coerceIn(MIN_MILLIS, MAX_MILLIS)
+
+    /** Round [millis] down to the nearest slider step. */
+    fun snapMillis(millis: Int): Int =
+        clampMillis(millis) / STEP_MILLIS * STEP_MILLIS
+
+    /** Slider position for [millis]. */
+    fun stepsForMillis(millis: Int): Int = snapMillis(millis) / STEP_MILLIS
+
+    /** Buffer duration for a slider position. */
+    fun millisForStep(step: Int): Int = clampMillis(step * STEP_MILLIS)
 
     /** Bytes needed to hold [millis] of PCM, never less than one sample frame. */
     fun bytesForMillis(millis: Int, sampleRate: Int, bytesPerFrame: Int): Int {

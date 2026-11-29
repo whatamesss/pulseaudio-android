@@ -44,4 +44,11 @@ class BufferPreferencesTest {
         BufferPreferences.save(context, 9_999)
         assertEquals(AudioBuffer.MAX_MILLIS, BufferPreferences.load(context))
     }
+
+    @Test
+    fun snapsSavedAndLoadedValuesToTenMillisecondSteps() {
+        BufferPreferences.save(context, 1_505)
+
+        assertEquals(1_500, BufferPreferences.load(context))
+    }
 }

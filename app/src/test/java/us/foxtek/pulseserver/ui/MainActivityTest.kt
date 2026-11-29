@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Button
+import android.widget.CompoundButton
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -26,6 +28,12 @@ import us.foxtek.pulseserver.service.ServerState
 
 @RunWith(RobolectricTestRunner::class)
 class MainActivityTest {
+
+    @Before
+    fun useLightMode() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        AppearancePreferences.setDark(context, false)
+    }
 
     @Test
     fun stateRenderingUpdatesUiForAllStates() {
@@ -105,14 +113,38 @@ class MainActivityTest {
 
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val seekBar = activity.view<SeekBar>(R.id.sbBuffer)
-        assertEquals(1_500, seekBar.progress)
+        assertEquals(300, seekBar.max)
+        assertEquals(150, seekBar.progress)
         assertEquals("1500 ms", activity.view<TextView>(R.id.tvBufferValue).text.toString())
 
-        seekBar.progress = 2_500
+        seekBar.progress = 250
         idleMain()
 
         assertEquals(2_500, BufferPreferences.load(context))
         assertEquals("2500 ms", activity.view<TextView>(R.id.tvBufferValue).text.toString())
+    }
+
+    @Test
+    fun bufferSliderMovesInTenMillisecondSteps() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BufferPreferences.save(context, 1_000)
+
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val seekBar = activity.view<SeekBar>(R.id.sbBuffer)
+        assertEquals(100, seekBar.progress)
+
+        seekBar.progress = 151
+        idleMain()
+
+        assertEquals(1_510, BufferPreferences.load(context))
+        assertEquals("1510 ms", activity.view<TextView>(R.id.tvBufferValue).text.toString())
+    }
+
+    @Test
+    fun darkModeToggleStartsOff() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+
+        assertFalse(activity.view<CompoundButton>(R.id.swDarkMode).isChecked)
     }
 
     @Test

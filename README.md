@@ -56,13 +56,16 @@ coroutine drains it into `AudioTrack`, so network reception stays responsive
 even when the speaker path is busy or paused.
 
 The **Audio buffer** slider sets the queue size from 0 ms to 3000 ms (default
-1000 ms). The selected value is also advertised to the PulseAudio client as the
-stream `tlength`, so the client does not send a larger burst than the queue can
-hold. Raise it if playback hiccups; lower it to reduce latency. The setting is
-applied to new playback streams, so stop and restart the server after changing
-it. If the queue still fills, the oldest audio is dropped rather than delaying
+1000 ms) in 10 ms steps. The selected value is also advertised to the PulseAudio
+client as the stream `tlength`, so the client does not send a larger burst than
+the queue can hold. Raise it if playback hiccups; lower it to reduce latency.
+The setting is applied to new playback streams, so stop and restart the server
+after changing it. If the queue still fills, the oldest audio is dropped rather than delaying
 playback. Pause/cork, flush, and drain are handled explicitly, and shutdown
 waits for the writer without releasing `AudioTrack` underneath a native write.
+
+The **Dark** switch beside the buffer slider uses a black background with grey
+text and controls, which is easier to read on a TV. The choice is remembered.
 
 ## Setup
 
@@ -209,10 +212,11 @@ app/src/main/java/us/foxtek/pulseserver/
 ├── service/
 │   └── PulseAudioService.kt   # Foreground service, ServerSocket lifecycle
 ├── ui/
-│   ├── BufferPreferences.kt   # SharedPreferences helper for buffer size
-│   ├── MainActivity.kt        # Single-screen UI
-│   ├── PortPreferences.kt     # SharedPreferences helper for port setting
-│   └── UiHelpers.kt           # Permissions and battery-exemption helpers
+│   ├── AppearancePreferences.kt  # SharedPreferences helper for dark mode
+│   ├── BufferPreferences.kt      # SharedPreferences helper for buffer size
+│   ├── MainActivity.kt           # Single-screen UI
+│   ├── PortPreferences.kt        # SharedPreferences helper for port setting
+│   └── UiHelpers.kt              # Permissions and battery-exemption helpers
 └── assistant/
     └── AssistantVoiceInteractionService.kt  # VoiceInteractionService skeleton
 ```
