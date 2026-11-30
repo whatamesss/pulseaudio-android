@@ -81,14 +81,22 @@ If MPD is configured, its output is enabled only after the server socket is
 listening, and the app keeps retrying for up to five minutes because the
 network and the MPD host are often not reachable yet right after a boot. The
 output is disabled again whenever the server stops listening — pressing
-**Stop**, a server error, or the service being destroyed — so MPD never keeps
-writing into a tunnel that is gone. A later start re-enables it.
+**Stop**, a server error, the service being destroyed, or the device shutting
+down — so MPD never keeps writing into a tunnel that is gone. A later start
+re-enables it.
+
+A process that is killed before it can clean up is covered as well: the app
+records that it enabled the output, and the next service start disables it
+again before listening. That also happens automatically after an app update,
+which resumes the server if it was running before the update.
 
 The **Start at boot** checkbox starts the server automatically after a reboot.
 Some TV firmware blocks auto-start for sideloaded apps; if the server does not
 come back after a reboot, enable PulseServer in the TV's auto-start or startup
 manager as well. A full reboot is required — TVs that use a fast-boot/standby
-mode may not send the boot broadcast.
+mode may not send the boot broadcast. The app logs what it receives under the
+`BootReceiver` tag, so `adb logcat -s BootReceiver` shows whether the broadcast
+arrived at all.
 
 ## Setup
 

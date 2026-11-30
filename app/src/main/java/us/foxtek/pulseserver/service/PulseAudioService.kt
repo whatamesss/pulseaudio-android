@@ -5,13 +5,17 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import us.foxtek.pulseserver.R
@@ -61,11 +65,32 @@ class PulseAudioService : LifecycleService() {
     private val mpdOutput by lazy { MpdOutputController(this) }
     private var wakeLock: PowerManager.WakeLock? = null
 
+    /**
+     * `adb reboot` and a normal power-off do not reliably call `onDestroy`, so
+     * the shutdown broadcasts are the last chance to stop MPD while the process
+     * (and usually the network) still exists. ACTION_SHUTDOWN is not delivered
+     * to manifest receivers, so it has to be registered at runtime.
+     */
+    private val shutdownReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SHUTDOWN, Intent.ACTION_REBOOT -> {
+                    Log.i(TAG, "${intent.action}: stopping the server and disabling MPD")
+                    runCatching { stopServerInternal(awaitMpdDisable = true) }
+                        .onFailure { Log.w(TAG, "Shutdown cleanup failed", it) }
+                }
+            }
+        }
+    }
+
     // ─── Lifecycle ────────────────────────────────────────────────────────────
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        registerShutdownReceiver()
+        // A previous process may have died without disabling the MPD output.
+        mpdOutput.disableStaleOutput()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -98,8 +123,29 @@ class PulseAudioService : LifecycleService() {
         // Do not clear ServerRunState here: a system-initiated destroy must be
         // able to resume on the next sticky restart. Wait briefly for the MPD
         // disable because the process may not survive past onDestroy.
+        unregisterShutdownReceiver()
         stopServerInternal(awaitMpdDisable = true)
         super.onDestroy()
+    }
+
+    private fun registerShutdownReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SHUTDOWN)
+            addAction(Intent.ACTION_REBOOT)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                shutdownReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }.onFailure { Log.w(TAG, "Could not register the shutdown receiver", it) }
+    }
+
+    private fun unregisterShutdownReceiver() {
+        runCatching { unregisterReceiver(shutdownReceiver) }
+            .onFailure { Log.w(TAG, "Shutdown receiver was not registered", it) }
     }
 
     // ─── Server control ───────────────────────────────────────────────────────

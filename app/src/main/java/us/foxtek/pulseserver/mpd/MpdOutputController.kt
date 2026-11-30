@@ -69,6 +69,30 @@ class MpdOutputController(
     }
 
     /**
+     * Disables an output left enabled by a previous process.
+     *
+     * Called when the service is created, before it starts listening. A process
+     * that was killed (or a shutdown that never reached us) cannot run its own
+     * disable, so the marker in [MpdOutputState] is the only record that MPD
+     * may still be pointed at a tunnel that no longer exists.
+     */
+    @Synchronized
+    fun disableStaleOutput() {
+        if (!MpdOutputState.mayBeEnabled(context)) return
+        val config = MpdPreferences.load(context)
+        if (!config.isConfigured) {
+            MpdOutputState.markDisabled(context)
+            return
+        }
+        active = false
+        retryJob?.cancel()
+        retryJob = null
+        if (disableJob == null) {
+            disableJob = scope.launch { performDisable(config) }
+        }
+    }
+
+    /**
      * Disables the output and waits up to [timeoutMs] for the command to finish.
      * Call from a background thread, or from teardown where a short wait is
      * preferable to leaving MPD playing into a tunnel that no longer exists.
@@ -128,7 +152,10 @@ class MpdOutputController(
         // A retry that was already in flight when the server stopped must not
         // re-enable the output after the disable command.
         if (enabled && !active) return@withLock Result.success(Unit)
-        MpdClient.setOutputEnabled(config, enabled)
+        MpdClient.setOutputEnabled(config, enabled).onSuccess {
+            // Persisted so a later process can clean up after a hard kill.
+            if (enabled) MpdOutputState.markEnabled(context) else MpdOutputState.markDisabled(context)
+        }
     }
 
     private companion object {

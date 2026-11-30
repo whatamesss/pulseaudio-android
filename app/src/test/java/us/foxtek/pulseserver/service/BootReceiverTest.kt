@@ -58,4 +58,26 @@ class BootReceiverTest {
 
         assertNull(shadowOf(app).nextStartedService)
     }
+
+    @Test
+    fun restartsServerAfterUpdateWhenItWasRunning() {
+        ServerRunState.markStarted(app, 4713)
+        PortPreferences.save(app, 4713)
+
+        BootReceiver().onReceive(app, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+
+        val started = shadowOf(app).nextStartedService
+        assertNotNull(started)
+        assertEquals(PulseAudioService.ACTION_START, started.action)
+        assertEquals(4713, started.getIntExtra(PulseAudioService.EXTRA_PORT, 0))
+    }
+
+    @Test
+    fun staysStoppedAfterUpdateWhenItWasStopped() {
+        ServerRunState.markStopped(app)
+
+        BootReceiver().onReceive(app, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+
+        assertNull(shadowOf(app).nextStartedService)
+    }
 }

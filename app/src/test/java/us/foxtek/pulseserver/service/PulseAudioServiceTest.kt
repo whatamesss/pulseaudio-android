@@ -3,6 +3,7 @@ package us.foxtek.pulseserver.service
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -13,6 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import us.foxtek.pulseserver.mpd.FakeMpdServer
 import us.foxtek.pulseserver.mpd.MpdPreferences
 import java.net.ServerSocket
@@ -182,6 +184,38 @@ class PulseAudioServiceTest {
             service.onDestroy()
 
             mpd.awaitCommand("disableoutput 1")
+        }
+    }
+
+    @Test
+    fun shutdownBroadcastDisablesMpdOutputAndKeepsServerWanted() {
+        withRunningMpdService { service, mpd ->
+            service.sendBroadcast(Intent(Intent.ACTION_SHUTDOWN))
+            shadowOf(Looper.getMainLooper()).idle()
+
+            mpd.awaitCommand("disableoutput 1")
+            // A shutdown must not clear the run flag: start at boot resumes it.
+            assertTrue(ServerRunState.isWanted(service))
+        }
+    }
+
+    @Test
+    fun staleMpdOutputIsDisabledWhenTheServiceIsCreated() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        FakeMpdServer().use { mpd ->
+            MpdPreferences.save(
+                context,
+                MpdPreferences.Config("127.0.0.1", mpd.port, "Android")
+            )
+            // Simulates a process that died without running onDestroy.
+            val previous = Robolectric.buildService(PulseAudioService::class.java).create().get()
+            previous.startServer(0)
+            mpd.awaitCommand("enableoutput 1")
+
+            Robolectric.buildService(PulseAudioService::class.java).create()
+
+            mpd.awaitCommand("disableoutput 1")
+            previous.stopServer()
         }
     }
 

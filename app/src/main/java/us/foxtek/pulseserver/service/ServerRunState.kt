@@ -1,5 +1,6 @@
 package us.foxtek.pulseserver.service
 
+import android.annotation.SuppressLint
 import android.content.Context
 import us.foxtek.pulseserver.proto.PAConst
 
@@ -22,15 +23,19 @@ internal object ServerRunState {
     fun port(context: Context): Int =
         prefs(context).getInt(KEY_PORT, PAConst.DEFAULT_PORT)
 
+    // commit() rather than apply(): a reboot right after Start must keep the
+    // flag, otherwise the sticky restart and boot start both stay stopped.
+    @SuppressLint("ApplySharedPref")
     fun markStarted(context: Context, port: Int) {
         prefs(context).edit()
             .putBoolean(KEY_SHOULD_RUN, true)
             .putInt(KEY_PORT, port)
-            .apply()
+            .commit()
     }
 
+    @SuppressLint("ApplySharedPref")
     fun markStopped(context: Context) {
-        prefs(context).edit().putBoolean(KEY_SHOULD_RUN, false).apply()
+        prefs(context).edit().putBoolean(KEY_SHOULD_RUN, false).commit()
     }
 
     private fun prefs(context: Context) =

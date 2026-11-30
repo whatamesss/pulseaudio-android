@@ -64,6 +64,36 @@ class MpdOutputControllerTest {
         }
     }
 
+    @Test
+    fun disableStaleOutputWhenPreviousRunLeftItEnabled() {
+        FakeMpdServer().use { mpd ->
+            saveConfig(mpd)
+            val previous = MpdOutputController(context)
+            previous.enable()
+            mpd.awaitCommand("enableoutput 1")
+
+            // A fresh controller behaves like a restarted process.
+            MpdOutputController(context).disableStaleOutput()
+
+            mpd.awaitCommand("disableoutput 1")
+        }
+    }
+
+    @Test
+    fun disableStaleOutputDoesNothingWhenItWasAlreadyDisabled() {
+        FakeMpdServer().use { mpd ->
+            saveConfig(mpd)
+
+            MpdOutputController(context).disableStaleOutput()
+
+            Thread.sleep(300)
+            assertTrue(
+                "commands=${mpd.commands}",
+                mpd.commands.none { it.startsWith("disableoutput") }
+            )
+        }
+    }
+
     private fun saveConfig(mpd: FakeMpdServer) {
         MpdPreferences.save(
             context,
