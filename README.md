@@ -67,6 +67,33 @@ waits for the writer without releasing `AudioTrack` underneath a native write.
 The **Dark** switch beside the buffer slider uses a black background with grey
 text and controls, which is easier to read on a TV. The choice is remembered.
 
+### Background operation
+
+The server runs in a foreground service with an ongoing notification, so it
+keeps listening when the app is not on screen. While it is running it holds a
+partial wake lock, which keeps the CPU awake with the display off. It does not
+turn on or hold Wi-Fi. If Android kills the process anyway, the sticky service
+restarts and resumes listening on the saved port.
+
+Android TV adds its own energy saver and app killer on top of Android's battery
+optimisation. Whitelist PulseServer in the TV settings (usually **Settings →
+Apps → PulseServer → Energy optimisation → Unrestricted**) and disable the TV's
+auto power-off if the server must keep running with the display off. An app
+cannot override a vendor force-stop.
+
+If MPD is configured, its output is enabled only after the server socket is
+listening, and the app keeps retrying for up to five minutes because the
+network and the MPD host are often not reachable yet right after a boot. The
+output is disabled again whenever the server stops listening — pressing
+**Stop**, a server error, or the service being destroyed — so MPD never keeps
+writing into a tunnel that is gone. A later start re-enables it.
+
+The **Start at boot** checkbox starts the server automatically after a reboot.
+Some TV firmware blocks auto-start for sideloaded apps; if the server does not
+come back after a reboot, enable PulseServer in the TV's auto-start or startup
+manager as well. A full reboot is required — TVs that use a fast-boot/standby
+mode may not send the boot broadcast.
+
 ## Setup
 
 ### Android
@@ -74,7 +101,8 @@ text and controls, which is easier to read on a TV. The choice is remembered.
 1. Install the app
 2. Grant the **Notification** permission when prompted (Android 13+)
 3. Set the port if needed (default: `4713`)
-4. Tap **Start Server**
+4. Select **Start Server** — it is focused at launch, so a TV remote can start
+   it with OK
 5. Note the IP address shown on screen
 
 ### Linux

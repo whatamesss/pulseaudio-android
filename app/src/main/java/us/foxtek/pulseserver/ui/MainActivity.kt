@@ -54,6 +54,13 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        // On a TV the remote needs a starting point; put the selection on the
+        // Start/Stop button so OK toggles the server immediately. Skip this on
+        // recreation so an in-progress edit keeps focus.
+        if (savedInstanceState == null) {
+            binding.btnToggle.requestFocus()
+        }
+
         // Load saved port and populate the field
         val savedPort = PortPreferences.load(this)
         binding.etPort.setText(savedPort.toString())
@@ -68,12 +75,12 @@ class MainActivity : AppCompatActivity() {
         val bufferMillis = BufferPreferences.load(this)
         binding.sbBuffer.max = AudioBuffer.MAX_MILLIS / AudioBuffer.STEP_MILLIS
         binding.sbBuffer.progress = AudioBuffer.stepsForMillis(bufferMillis)
-        updateBufferLabel(bufferMillis)
+        binding.tvBufferValue.text = "$bufferMillis ms"
         binding.sbBuffer.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val millis = AudioBuffer.millisForStep(progress)
                 BufferPreferences.save(this@MainActivity, millis)
-                updateBufferLabel(millis)
+                binding.tvBufferValue.text = "$millis ms"
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
@@ -81,17 +88,7 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
-        binding.swDarkMode.isChecked = AppearancePreferences.isDark(this)
-        binding.swDarkMode.setOnCheckedChangeListener { _, dark ->
-            AppearancePreferences.setDark(this, dark)
-            AppCompatDelegate.setDefaultNightMode(
-                if (dark) {
-                    AppCompatDelegate.MODE_NIGHT_YES
-                } else {
-                    AppCompatDelegate.MODE_NIGHT_NO
-                }
-            )
-        }
+        setupPreferenceControls()
 
         // Save port when user confirms via keyboard "Done" action
         binding.etPort.setOnEditorActionListener { _, actionId, _ ->
@@ -116,6 +113,25 @@ class MainActivity : AppCompatActivity() {
             connection,
             Context.BIND_AUTO_CREATE
         )
+    }
+
+    private fun setupPreferenceControls() {
+        binding.swDarkMode.isChecked = AppearancePreferences.isDark(this)
+        binding.swDarkMode.setOnCheckedChangeListener { _, dark ->
+            AppearancePreferences.setDark(this, dark)
+            AppCompatDelegate.setDefaultNightMode(
+                if (dark) {
+                    AppCompatDelegate.MODE_NIGHT_YES
+                } else {
+                    AppCompatDelegate.MODE_NIGHT_NO
+                }
+            )
+        }
+
+        binding.cbStartAtBoot.isChecked = StartupPreferences.isEnabled(this)
+        binding.cbStartAtBoot.setOnCheckedChangeListener { _, enabled ->
+            StartupPreferences.setEnabled(this, enabled)
+        }
     }
 
     override fun onPause() {
@@ -144,10 +160,6 @@ class MainActivity : AppCompatActivity() {
         val text = binding.etPort.text?.toString()?.trim() ?: ""
         val parsed = text.toIntOrNull()
         return if (parsed != null && parsed in 1..65535) parsed else PAConst.DEFAULT_PORT
-    }
-
-    private fun updateBufferLabel(millis: Int) {
-        binding.tvBufferValue.text = "$millis ms"
     }
 
     private fun saveMpdSettings() {

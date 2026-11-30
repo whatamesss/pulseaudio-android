@@ -9,7 +9,7 @@
 <androidx.constraintlayout.widget.ConstraintLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:padding="24dp"
+    android:padding="16dp"
     android:background="@color/background">
 
     <!-- Title and description share one row to keep the UI compact on a TV. -->
@@ -18,7 +18,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="PulseAudio-MPD"
-        android:textSize="24sp"
+        android:textSize="28sp"
         android:textStyle="bold"
         android:textColor="@color/text_primary"
         app:layout_constraintTop_toTopOf="parent"
@@ -29,7 +29,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:text="pulseaudio server on android"
-        android:textSize="13sp"
+        android:textSize="15sp"
         android:textColor="@color/text_secondary"
         android:gravity="end"
         android:maxLines="1"
@@ -39,12 +39,12 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintBaseline_toBaselineOf="@id/tvTitle" />
 
-    <!-- Status card -->
+    <!-- Status and address share one card so both fit on a single line. -->
     <androidx.cardview.widget.CardView
         android:id="@+id/cardStatus"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="32dp"
+        android:layout_marginTop="14dp"
         app:cardCornerRadius="12dp"
         app:cardElevation="4dp"
         app:cardBackgroundColor="@color/card_background"
@@ -55,51 +55,65 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="20dp">
+            android:orientation="horizontal"
+            android:baselineAligned="false"
+            android:padding="12dp">
 
-            <TextView
-                android:text="STATUS"
-                android:textSize="11sp"
-                android:textColor="@color/text_secondary"
-                android:letterSpacing="0.12"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content" />
-
-            <TextView
-                android:id="@+id/tvStatus"
-                android:layout_width="match_parent"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:text="Server stopped"
-                android:textSize="16sp"
-                android:textColor="@color/text_primary"
-                android:layout_marginTop="4dp" />
+                android:layout_weight="1"
+                android:orientation="vertical">
 
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="@color/divider"
-                android:layout_marginTop="16dp"
-                android:layout_marginBottom="16dp" />
+                <TextView
+                    android:text="STATUS"
+                    android:textSize="12sp"
+                    android:textColor="@color/text_secondary"
+                    android:letterSpacing="0.12"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
 
-            <TextView
-                android:text="ADDRESS"
-                android:textSize="11sp"
-                android:textColor="@color/text_secondary"
-                android:letterSpacing="0.12"
+                <TextView
+                    android:id="@+id/tvStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Server stopped"
+                    android:textSize="18sp"
+                    android:textColor="@color/text_primary"
+                    android:maxLines="2"
+                    android:ellipsize="end"
+                    android:layout_marginTop="2dp" />
+
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content" />
-
-            <TextView
-                android:id="@+id/tvAddress"
-                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="—"
-                android:textSize="15sp"
-                android:maxLines="1"
-                android:textColor="@color/accent"
-                android:fontFamily="monospace" />
+                android:orientation="vertical"
+                android:layout_marginStart="16dp">
+
+                <TextView
+                    android:text="ADDRESS"
+                    android:textSize="12sp"
+                    android:textColor="@color/text_secondary"
+                    android:letterSpacing="0.12"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="end" />
+
+                <TextView
+                    android:id="@+id/tvAddress"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="—"
+                    android:textSize="18sp"
+                    android:maxLines="1"
+                    android:textColor="@color/accent"
+                    android:fontFamily="monospace"
+                    android:layout_gravity="end" />
+
+            </LinearLayout>
 
         </LinearLayout>
     </androidx.cardview.widget.CardView>
@@ -110,7 +124,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginTop="20dp"
+        android:layout_marginTop="10dp"
         android:gravity="center_vertical"
         app:layout_constraintTop_toBottomOf="@id/cardStatus"
         app:layout_constraintStart_toStartOf="parent"
@@ -121,16 +135,19 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="Port"
-            android:textSize="15sp"
+            android:textSize="18sp"
             android:textColor="@color/text_primary" />
 
         <EditText
             android:id="@+id/etPort"
             android:layout_width="100dp"
             android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
             android:inputType="number"
             android:maxLength="5"
-            android:textSize="15sp"
+            android:textSize="18sp"
             android:textColor="@color/text_primary"
             android:fontFamily="monospace"
             android:hint="4713"
@@ -145,7 +162,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="4dp"
         android:gravity="center_vertical"
         app:layout_constraintTop_toBottomOf="@id/layoutPort"
         app:layout_constraintStart_toStartOf="parent"
@@ -156,15 +173,18 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="MPD server"
-            android:textSize="15sp"
+            android:textSize="18sp"
             android:textColor="@color/text_primary" />
 
         <EditText
             android:id="@+id/etMpdHost"
             android:layout_width="200dp"
             android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
             android:inputType="textUri"
-            android:textSize="15sp"
+            android:textSize="18sp"
             android:textColor="@color/text_primary"
             android:fontFamily="monospace"
             android:hint="host:6600"
@@ -179,7 +199,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="4dp"
         android:gravity="center_vertical"
         app:layout_constraintTop_toBottomOf="@id/layoutMpdHost"
         app:layout_constraintStart_toStartOf="parent"
@@ -190,15 +210,18 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="MPD output"
-            android:textSize="15sp"
+            android:textSize="18sp"
             android:textColor="@color/text_primary" />
 
         <EditText
             android:id="@+id/etMpdOutput"
             android:layout_width="200dp"
             android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
             android:inputType="text"
-            android:textSize="15sp"
+            android:textSize="18sp"
             android:textColor="@color/text_primary"
             android:fontFamily="monospace"
             android:hint="Android"
@@ -213,7 +236,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="10dp"
         app:layout_constraintTop_toBottomOf="@id/layoutMpdOutput"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
@@ -229,7 +252,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="Audio buffer"
-                android:textSize="15sp"
+                android:textSize="18sp"
                 android:textColor="@color/text_primary" />
 
             <TextView
@@ -237,7 +260,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="1000 ms"
-                android:textSize="15sp"
+                android:textSize="18sp"
                 android:textColor="@color/accent"
                 android:fontFamily="monospace" />
 
@@ -266,7 +289,17 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="16dp"
                 android:text="Dark"
-                android:textSize="13sp"
+                android:textSize="15sp"
+                android:textColor="@color/text_primary" />
+
+            <com.google.android.material.checkbox.MaterialCheckBox
+                android:id="@+id/cbStartAtBoot"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:minHeight="44dp"
+                android:text="Start at boot"
+                android:textSize="15sp"
                 android:textColor="@color/text_primary" />
 
         </LinearLayout>
@@ -274,9 +307,8 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
             android:text="Higher values trade latency for smoother playback (0–3000 ms)."
-            android:textSize="11sp"
+            android:textSize="13sp"
             android:textColor="@color/text_secondary" />
 
     </LinearLayout>
@@ -285,10 +317,11 @@
     <Button
         android:id="@+id/btnToggle"
         android:layout_width="0dp"
-        android:layout_height="56dp"
-        android:layout_marginTop="16dp"
+        android:layout_height="52dp"
+        android:layout_marginTop="10dp"
         android:text="Start Server"
-        android:textSize="16sp"
+        android:textSize="18sp"
+        android:focusedByDefault="true"
         style="@style/Widget.Material3.Button"
         app:layout_constraintTop_toBottomOf="@id/layoutBuffer"
         app:layout_constraintStart_toStartOf="parent"
@@ -299,12 +332,10 @@
         android:id="@+id/tvMpdHelp"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:text="If MPD is configured above, Start/Stop sends enable/disable for that output. The name must match MPD's config:\n\naudio_output {\n    type       &quot;pulse&quot;\n    name       &quot;Android&quot;\n    server     &quot;android.home.arpa:4713&quot;\n    always_on  &quot;no&quot;\n    mixer_type &quot;none&quot;\n}\n\nWithout MPD, you can still send audio here with module-tunnel-sink or paplay."
-        android:textSize="11sp"
+        android:layout_marginTop="6dp"
+        android:text="If MPD is set above, Start/Stop enables or disables that output. The name must match the audio_output block in MPD's config (see README)."
+        android:textSize="13sp"
         android:textColor="@color/text_secondary"
-        android:fontFamily="monospace"
-        android:lineSpacingExtra="2dp"
         app:layout_constraintTop_toBottomOf="@id/btnToggle"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />

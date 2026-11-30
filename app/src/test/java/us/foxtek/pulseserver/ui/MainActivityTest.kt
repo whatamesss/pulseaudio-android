@@ -63,6 +63,13 @@ class MainActivityTest {
     }
 
     @Test
+    fun toggleButtonIsFocusedAtLaunch() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+
+        assertTrue(activity.view<Button>(R.id.btnToggle).isFocused)
+    }
+
+    @Test
     fun toggleServerWithNoBoundServiceIsNoOp() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         setPrivateField(activity, "service", null)
@@ -148,6 +155,20 @@ class MainActivityTest {
     }
 
     @Test
+    fun startAtBootCheckboxLoadsAndSavesPreference() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        StartupPreferences.setEnabled(context, true)
+
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val checkBox = activity.view<CompoundButton>(R.id.cbStartAtBoot)
+        assertTrue(checkBox.isChecked)
+
+        checkBox.isChecked = false
+        idleMain()
+        assertFalse(StartupPreferences.isEnabled(context))
+    }
+
+    @Test
     fun bufferSliderIsDisabledWhileServerIsActive() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val seekBar = activity.view<SeekBar>(R.id.sbBuffer)
@@ -177,7 +198,7 @@ class MainActivityTest {
     @Test
     fun toggleServerStopsWhenServiceRunning() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        val service = PulseAudioService()
+        val service = Robolectric.buildService(PulseAudioService::class.java).create().get()
         setPrivateField(service, "state", ServerState.Running(4713, "10.0.0.8"))
         setPrivateField(activity, "service", service)
 

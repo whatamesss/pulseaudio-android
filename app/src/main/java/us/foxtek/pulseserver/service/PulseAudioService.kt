@@ -1,12 +1,16 @@
 package us.foxtek.pulseserver.service
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
@@ -55,6 +59,7 @@ class PulseAudioService : LifecycleService() {
     // Allow a single client at a time so two devices cannot fight over playback.
     private val activeClient = AtomicReference<Socket?>(null)
     private val mpdOutput by lazy { MpdOutputController(this) }
+    private var wakeLock: PowerManager.WakeLock? = null
 
     // ─── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -70,9 +75,18 @@ class PulseAudioService : LifecycleService() {
                 val port = intent.getIntExtra(EXTRA_PORT, DEFAULT_PORT)
                 startServer(port)
             }
-            ACTION_STOP  -> stopServer()
+            ACTION_STOP -> stopServer()
+            // A null intent means Android restarted the service after killing
+            // it. Resume only if the user had left the server running.
+            null -> {
+                if (ServerRunState.isWanted(this)) {
+                    startServer(ServerRunState.port(this))
+                } else {
+                    stopSelf()
+                }
+            }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent): IBinder {
@@ -81,7 +95,10 @@ class PulseAudioService : LifecycleService() {
     }
 
     override fun onDestroy() {
-        stopServer()
+        // Do not clear ServerRunState here: a system-initiated destroy must be
+        // able to resume on the next sticky restart. Wait briefly for the MPD
+        // disable because the process may not survive past onDestroy.
+        stopServerInternal(awaitMpdDisable = true)
         super.onDestroy()
     }
 
@@ -90,10 +107,14 @@ class PulseAudioService : LifecycleService() {
     fun startServer(port: Int = DEFAULT_PORT) {
         if (serverJob?.isActive == true) return
         activePort = port
+        ServerRunState.markStarted(this, port)
         state = ServerState.Starting
-        mpdOutput.enable()
 
-        startForeground(NOTIF_ID, buildNotification("Starting…"))
+        if (!enterForeground("Starting…")) {
+            ServerRunState.markStopped(this)
+            return
+        }
+        acquireLocks()
 
         serverJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -103,56 +124,87 @@ class PulseAudioService : LifecycleService() {
                 state = ServerState.Running(activePort, ip)
                 updateNotification("Listening on $ip:$activePort")
                 Log.i(TAG, "Server listening on $ip:$activePort")
+                // Enable MPD only once this socket is listening, and retry if
+                // the network or the MPD host is not reachable yet (common
+                // right after a boot).
+                mpdOutput.enable()
+                acceptClients(ss)
 
-                while (isActive) {
-                    val client: Socket = try {
-                        ss.accept()
-                    } catch (e: Exception) {
-                        if (isActive) Log.w(TAG, "Accept error", e)
-                        return@launch
-                    }
-                    if (!isActive) {
-                        runCatching { client.close() }
-                        return@launch
-                    }
-                    if (!activeClient.compareAndSet(null, client)) {
-                        val host = client.inetAddress.hostAddress
-                        Log.w(TAG, "Rejected extra client: $host (one client allowed)")
-                        onStatus("Rejected extra client: $host (one client allowed)")
-                        runCatching { client.close() }
-                    } else {
-                        client.tcpNoDelay = true
-                        Log.i(TAG, "Client connected: ${client.inetAddress.hostAddress}")
-
-                        // Run the handler in a child scope so stopping the
-                        // server cancels it and closes the socket.
-                        launch {
-                            try {
-                                val handler = PulseClientHandler(
-                                    client,
-                                    ::onStatus,
-                                    this,
-                                    BufferPreferences.load(this@PulseAudioService)
-                                )
-                                withContext(Dispatchers.IO) { handler.run() }
-                            } finally {
-                                activeClient.compareAndSet(client, null)
-                                runCatching { client.close() }
-                            }
-                        }
-                    }
+                // The accept loop only ends by itself when the socket failed
+                // while the service still wanted to run. That means the server
+                // is no longer listening, so MPD must be stopped too.
+                if (isActive) {
+                    Log.e(TAG, "Server stopped accepting clients unexpectedly")
+                    runCatching { serverSocket?.close() }
+                    serverSocket = null
+                    state = ServerState.Error("Server stopped listening")
+                    updateNotification("Error: server stopped listening")
+                    mpdOutput.disableBlocking()
+                    releaseLocks()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (isActive) {
                     Log.e(TAG, "Server error", e)
                     state = ServerState.Error(e.message ?: "Unknown error")
                     updateNotification("Error: ${e.message}")
                 }
+                // Any error stops the server from listening, so MPD must not
+                // keep writing into the tunnel.
+                mpdOutput.disableBlocking()
+                releaseLocks()
+            }
+        }
+    }
+
+    private suspend fun CoroutineScope.acceptClients(ss: ServerSocket) {
+        while (isActive) {
+            val client: Socket = try {
+                ss.accept()
+            } catch (e: Exception) {
+                if (isActive) Log.w(TAG, "Accept error", e)
+                return
+            }
+            if (!isActive) {
+                runCatching { client.close() }
+                return
+            }
+            if (!activeClient.compareAndSet(null, client)) {
+                val host = client.inetAddress.hostAddress
+                Log.w(TAG, "Rejected extra client: $host (one client allowed)")
+                onStatus("Rejected extra client: $host (one client allowed)")
+                runCatching { client.close() }
+            } else {
+                client.tcpNoDelay = true
+                Log.i(TAG, "Client connected: ${client.inetAddress.hostAddress}")
+
+                // Run the handler in a child scope so stopping the server
+                // cancels it and closes the socket.
+                launch {
+                    try {
+                        val handler = PulseClientHandler(
+                            client,
+                            ::onStatus,
+                            this,
+                            BufferPreferences.load(this@PulseAudioService)
+                        )
+                        withContext(Dispatchers.IO) { handler.run() }
+                    } finally {
+                        activeClient.compareAndSet(client, null)
+                        runCatching { client.close() }
+                    }
+                }
             }
         }
     }
 
     fun stopServer() {
+        ServerRunState.markStopped(this)
+        stopServerInternal()
+    }
+
+    private fun stopServerInternal(awaitMpdDisable: Boolean = false) {
         val job = serverJob
         serverJob = null
         job?.cancel()
@@ -164,11 +216,65 @@ class PulseAudioService : LifecycleService() {
         serverSocket = null
         activeClient.getAndSet(null)?.let { runCatching { it.close() } }
 
-        mpdOutput.disable()
+        // Whenever the server stops listening, stop MPD as well so it never
+        // keeps writing into a tunnel that is gone. A later start (including
+        // the boot receiver) enables the output again.
+        if (awaitMpdDisable) mpdOutput.disableBlocking() else mpdOutput.disable()
+        releaseLocks()
 
         state = ServerState.Idle
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    // ─── Background survival ─────────────────────────────────────────────────
+
+    private fun enterForeground(text: String): Boolean {
+        val notification = buildNotification(text)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIF_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not enter the foreground", e)
+            state = ServerState.Error("Background start blocked")
+            stopSelf()
+            false
+        }
+    }
+
+    /**
+     * Keep the CPU awake while the server is listening.
+     *
+     * A foreground service stops Android from freezing the process, but the
+     * device can still drop into Doze and stop servicing the socket. This is a
+     * partial wake lock, so it does not touch the screen, Wi-Fi, or radios.
+     * It is released as soon as the server stops.
+     */
+    @SuppressLint("WakelockTimeout")
+    private fun acquireLocks() {
+        if (wakeLock == null) {
+            runCatching {
+                val power = getSystemService(PowerManager::class.java)
+                wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PulseServer:server")
+                    .apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+            }.onFailure { Log.w(TAG, "Wake lock unavailable", it) }
+        }
+    }
+
+    private fun releaseLocks() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
     }
 
     private fun onStatus(msg: String) {
@@ -212,13 +318,20 @@ class PulseAudioService : LifecycleService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
-        return Notification.Builder(this, NOTIF_CHANNEL)
+        val builder = Notification.Builder(this, NOTIF_CHANNEL)
             .setContentTitle("PulseAudio Server")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pi)
             .setOngoing(true)
-            .build()
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+        // Android 12 otherwise holds the foreground notification back for ten
+        // seconds, which makes the service look like it stopped.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        return builder.build()
     }
 
     private fun updateNotification(text: String) {

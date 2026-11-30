@@ -1,0 +1,73 @@
+package us.foxtek.pulseserver.mpd
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class MpdOutputControllerTest {
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun retriesEnableAfterInitialFailure() {
+        FakeMpdServer(failFirstOutputs = true).use { mpd ->
+            saveConfig(mpd)
+            MpdOutputController(context).enable()
+
+            mpd.awaitCommand("enableoutput 1")
+        }
+    }
+
+    @Test
+    fun disableBlockingStopsOutput() {
+        FakeMpdServer().use { mpd ->
+            saveConfig(mpd)
+            val controller = MpdOutputController(context)
+            controller.enable()
+            mpd.awaitCommand("enableoutput 1")
+
+            controller.disableBlocking()
+
+            assertTrue("commands=${mpd.commands}", "disableoutput 1" in mpd.commands)
+        }
+    }
+
+    @Test
+    fun disableBlockingStillRunsWhenEnableNeverSucceeded() {
+        FakeMpdServer(failFirstOutputs = true).use { mpd ->
+            saveConfig(mpd)
+            val controller = MpdOutputController(context)
+            controller.enable()
+            mpd.awaitCommand("outputs")
+
+            controller.disableBlocking()
+
+            assertTrue("commands=${mpd.commands}", "disableoutput 1" in mpd.commands)
+        }
+    }
+
+    @Test
+    fun asyncDisableStopsOutput() {
+        FakeMpdServer().use { mpd ->
+            saveConfig(mpd)
+            val controller = MpdOutputController(context)
+            controller.enable()
+            mpd.awaitCommand("enableoutput 1")
+
+            controller.disable()
+
+            mpd.awaitCommand("disableoutput 1")
+        }
+    }
+
+    private fun saveConfig(mpd: FakeMpdServer) {
+        MpdPreferences.save(
+            context,
+            MpdPreferences.Config("127.0.0.1", mpd.port, "Android")
+        )
+    }
+}

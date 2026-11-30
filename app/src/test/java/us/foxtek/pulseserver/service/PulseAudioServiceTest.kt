@@ -1,19 +1,71 @@
 package us.foxtek.pulseserver.service
 
+import android.app.Service
+import android.content.Context
 import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import us.foxtek.pulseserver.mpd.FakeMpdServer
+import us.foxtek.pulseserver.mpd.MpdPreferences
 import java.net.ServerSocket
 import java.net.Socket
 
 @RunWith(RobolectricTestRunner::class)
 class PulseAudioServiceTest {
+
+    @Before
+    fun clearRunState() {
+        ServerRunState.markStopped(ApplicationProvider.getApplicationContext<Context>())
+    }
+
+    @Test
+    fun onStartCommandReturnsSticky() {
+        val service = Robolectric.buildService(PulseAudioService::class.java).create().get()
+        val startIntent = Intent(service, PulseAudioService::class.java)
+            .setAction(PulseAudioService.ACTION_START)
+            .putExtra(PulseAudioService.EXTRA_PORT, 0)
+
+        assertEquals(Service.START_STICKY, service.onStartCommand(startIntent, 0, 1))
+        service.stopServer()
+    }
+
+    @Test
+    fun stickyRestartResumesWhenServerWasRunning() {
+        val first = Robolectric.buildService(PulseAudioService::class.java).create().get()
+        first.startServer(0)
+        Thread.sleep(100)
+        // A system kill destroys the service without clearing the run flag.
+        first.onDestroy()
+
+        val restarted = Robolectric.buildService(PulseAudioService::class.java).create().get()
+        restarted.onStartCommand(null, 0, 1)
+        Thread.sleep(150)
+        assertTrue(
+            restarted.state is ServerState.Starting || restarted.state is ServerState.Running
+        )
+        restarted.stopServer()
+    }
+
+    @Test
+    fun stickyRestartStaysStoppedAfterUserStopped() {
+        val first = Robolectric.buildService(PulseAudioService::class.java).create().get()
+        first.startServer(0)
+        Thread.sleep(100)
+        first.stopServer()
+        first.onDestroy()
+
+        val restarted = Robolectric.buildService(PulseAudioService::class.java).create().get()
+        restarted.onStartCommand(null, 0, 1)
+        assertTrue(restarted.state is ServerState.Idle)
+    }
 
     @Test
     fun onStatusTransitionsStateForConnectedAndDisconnected() {
@@ -113,6 +165,58 @@ class PulseAudioServiceTest {
         buildNotification.isAccessible = true
         val notification = buildNotification.invoke(service, "hello")
         assertNotNull(notification)
+    }
+
+    @Test
+    fun stopServerDisablesMpdOutput() {
+        withRunningMpdService { service, mpd ->
+            service.stopServer()
+
+            mpd.awaitCommand("disableoutput 1")
+        }
+    }
+
+    @Test
+    fun onDestroyDisablesMpdOutput() {
+        withRunningMpdService { service, mpd ->
+            service.onDestroy()
+
+            mpd.awaitCommand("disableoutput 1")
+        }
+    }
+
+    @Test
+    fun unexpectedAcceptLoopExitDisablesMpdOutput() {
+        withRunningMpdService { service, mpd ->
+            awaitServerSocket(service).close()
+
+            mpd.awaitCommand("disableoutput 1")
+            assertTrue(service.state is ServerState.Error)
+        }
+    }
+
+    /**
+     * Starts a service with a fake MPD host configured, waits until the output
+     * was enabled, and closes everything afterwards.
+     */
+    private fun withRunningMpdService(
+        block: (PulseAudioService, FakeMpdServer) -> Unit,
+    ) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        FakeMpdServer().use { mpd ->
+            MpdPreferences.save(
+                context,
+                MpdPreferences.Config("127.0.0.1", mpd.port, "Android")
+            )
+            val service = Robolectric.buildService(PulseAudioService::class.java).create().get()
+            try {
+                service.startServer(0)
+                mpd.awaitCommand("enableoutput 1")
+                block(service, mpd)
+            } finally {
+                service.stopServer()
+            }
+        }
     }
 
     private fun invokeOnStatus(service: PulseAudioService, msg: String) {

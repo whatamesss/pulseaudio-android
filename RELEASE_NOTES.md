@@ -1,20 +1,29 @@
-# PulseServer for Android 1.0.2
+# PulseServer for Android 1.0.3
 
-Adds user control over playback buffering.
+Makes the server survive reboots and Android TV energy management, and keeps
+MPD in sync with the server.
 
 ## Highlights
 
-- **Adjustable audio buffer** — a new slider sets the playback queue from
-  0 ms to 3000 ms (1000 ms by default). Raise it if playback hiccups; lower it
-  to reduce latency. The choice is persisted across launches.
-- **Buffer size advertised to the client** — the selected size is sent to the
-  PulseAudio client as the stream `tlength`, so client bursts no longer
-  overrun the app's queue. Oversized packets are still played when the buffer
-  is set very small.
-- The buffer setting applies to new playback streams; stop and restart the
-  server after changing it.
+- **Start at boot** — a new checkbox starts the server automatically after a
+  reboot (requires a full reboot; some TV firmware also needs PulseServer
+  allowed in its own auto-start/startup manager).
+- **Background survival** — a partial CPU wake lock and sticky service restart
+  keep the server listening with the screen off and after the system reclaims
+  the process. The wake lock never turns the screen on and does not touch
+  Wi-Fi or radios.
+- **MPD stays in sync** — the output is enabled only once the server socket is
+  listening, with retries for up to five minutes because the network and MPD
+  host are often not ready right after a boot. The output is disabled again
+  whenever the server stops listening: Stop, a server error, or the service
+  being destroyed.
+- **Remote-friendly launch** — the Start/Stop button is focused at launch, so
+  a TV remote can start the server with OK.
+- **Compact TV layout and dark mode** — a denser single-screen layout with
+  larger status text and a Dark switch.
+- **Buffer slider in 10 ms steps** — finer control over the playback queue.
 
 ## Install
 
-Download `pulseserver-1.0.2-release.apk` and sideload it. The app requires
+Download `pulseserver-1.0.3-release.apk` and sideload it. The app requires
 Android 8.0 (API 26) or later.
