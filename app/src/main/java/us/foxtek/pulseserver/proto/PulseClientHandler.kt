@@ -12,6 +12,12 @@ import java.net.Socket
 
 private const val TAG = "PulseClientHandler"
 
+// Buffer attributes in milliseconds, scaled to the sink rate at construction.
+private const val TL_MS = 800        // tlength
+private const val PREBUF_MS = 400    // prebuf
+private const val MINREQ_MS = 200    // minreq
+private const val MAXLENGTH_MS = 1600 // maxlength
+
 /**
  * Handles one connected PA client.
  *
@@ -29,11 +35,24 @@ class PulseClientHandler(
     private val socket: Socket,
     private val onStatus: (String) -> Unit,
     private val scope: CoroutineScope,
-    private val bufferMillis: Int = AudioBuffer.DEFAULT_MILLIS
+    private val bufferMillis: Int = AudioBuffer.DEFAULT_MILLIS,
+    /**
+     * Sample rate advertised for the sink. It must be the device's native
+     * output rate: a 44.1 kHz sink on a 48 kHz device forces every client
+     * through a resampler and makes PulseAudio reconfigure the sink for 48 kHz
+     * streams, which the tunnel cannot always survive.
+     */
+    private val sinkRate: Int = PAConst.SAMPLE_RATE,
 ) {
     private val input  = BufferedInputStream(socket.getInputStream())
     private val output = BufferedOutputStream(socket.getOutputStream())
     private val writeLock = Object()
+
+    private val bytesPerFrame = pcmBytesPerFrame(PAConst.SAMPLE_FORMAT, PAConst.CHANNELS)
+    private val defaultTlength = AudioBuffer.bytesForMillis(TL_MS, sinkRate, bytesPerFrame).toLong()
+    private val defaultPrebuf = AudioBuffer.bytesForMillis(PREBUF_MS, sinkRate, bytesPerFrame).toLong()
+    private val defaultMinreq = AudioBuffer.bytesForMillis(MINREQ_MS, sinkRate, bytesPerFrame).toLong()
+    private val defaultMaxlength = AudioBuffer.bytesForMillis(MAXLENGTH_MS, sinkRate, bytesPerFrame).toLong()
 
     // Negotiated protocol version (filled in during AUTH)
     private var clientVersion = 0
@@ -45,8 +64,8 @@ class PulseClientHandler(
 
     // Credit tracking for playback: how many bytes the client is allowed to write
     private var playbackCredit  = 0L
-    private var playbackTlength = PAConst.TL_BYTES.toLong()
-    private var playbackMinreq  = PAConst.MINREQ_BYTES.toLong()
+    private var playbackTlength = defaultTlength
+    private var playbackMinreq  = defaultMinreq
     private var playbackCorked  = false
 
     // Volume state is shared across all connections via ServerAudioState
@@ -235,7 +254,7 @@ class PulseClientHandler(
                 "corked=$corked buffer=${bufferMillis}ms"
         )
 
-        val actualRate   = if (rate > 0 && rate <= 192000) rate.toInt() else PAConst.SAMPLE_RATE
+        val actualRate   = if (rate > 0 && rate <= 192000) rate.toInt() else sinkRate
         val actualFormat = format
         if (!isSupportedPlaybackFormat(actualFormat) || channels !in 1..2) {
             Log.w(TAG, "Unsupported playback format=$actualFormat ch=$channels")
@@ -252,11 +271,11 @@ class PulseClientHandler(
         // makes audio hiccup and skip.
         val bytesPerFrame = pcmBytesPerFrame(actualFormat, channels)
         val clientPre = if (prebuf > 0 && prebuf != PAConst.INVALID_INDEX)
-            prebuf else PAConst.PREBUF_BYTES.toLong()
+            prebuf else defaultPrebuf
         val clientMin = if (minreq > 0 && minreq != PAConst.INVALID_INDEX)
-            minreq else PAConst.MINREQ_BYTES.toLong()
+            minreq else defaultMinreq
         val clientMax = if (maxlength > 0 && maxlength != PAConst.INVALID_INDEX)
-            maxlength else PAConst.MAX_BYTES.toLong()
+            maxlength else defaultMaxlength
 
         val minreqMs = AudioBuffer.millisForBytes(clientMin, actualRate, bytesPerFrame)
         val effectiveBufferMs = maxOf(AudioBuffer.clampMillis(bufferMillis), minreqMs)
@@ -418,7 +437,7 @@ class PulseClientHandler(
         w.writeString("15.0")                  // server version string
         w.writeString("android")               // user name
         w.writeString("android-device")        // host name
-        w.writeSampleSpec(PAConst.SAMPLE_FORMAT, PAConst.CHANNELS, PAConst.SAMPLE_RATE.toLong())
+        w.writeSampleSpec(PAConst.SAMPLE_FORMAT, PAConst.CHANNELS, sinkRate.toLong())
         w.writeString("AndroidSink")           // default sink name
         w.writeString("AndroidSource")         // default source name
         w.writeU32(0L)                         // cookie
@@ -442,7 +461,7 @@ class PulseClientHandler(
         w.writeU32(0L)                        // sink index
         w.writeString("AndroidSink")          // name
         w.writeString("Android Speaker Sink") // description
-        w.writeSampleSpec(PAConst.SAMPLE_FORMAT, PAConst.CHANNELS, PAConst.SAMPLE_RATE.toLong())
+        w.writeSampleSpec(PAConst.SAMPLE_FORMAT, PAConst.CHANNELS, sinkRate.toLong())
         w.writeChannelMap(byteArrayOf(1, 2))
         w.writeU32(PAConst.INVALID_INDEX)     // owner module
         w.writeCVolume(LongArray(PAConst.CHANNELS) { ServerAudioState.sinkVolume.get() })

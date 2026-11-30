@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -33,6 +34,9 @@ private const val TAG             = "PulseAudioService"
 private const val NOTIF_CHANNEL   = "pulse_server"
 private const val NOTIF_ID        = 1
 private const val DEFAULT_PORT    = PAConst.DEFAULT_PORT
+private const val MIN_OUTPUT_RATE     = 8_000
+private const val MAX_OUTPUT_RATE     = 192_000
+private const val FALLBACK_OUTPUT_RATE = 48_000
 
 sealed class ServerState {
     object Idle      : ServerState()
@@ -233,7 +237,8 @@ class PulseAudioService : LifecycleService() {
                             client,
                             ::onStatus,
                             this,
-                            BufferPreferences.load(this@PulseAudioService)
+                            BufferPreferences.load(this@PulseAudioService),
+                            nativeOutputRate()
                         )
                         withContext(Dispatchers.IO) { handler.run() }
                     } finally {
@@ -243,6 +248,26 @@ class PulseAudioService : LifecycleService() {
                 }
             }
         }
+    }
+
+    /**
+     * Sample rate the device mixes at. Advertising anything else makes the
+     * tunnel client resample and can make the sink fail to reconfigure when a
+     * 48 kHz stream arrives.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun nativeOutputRate(): Int {
+        val rate = try {
+            getSystemService(AudioManager::class.java)
+                ?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+                ?.toIntOrNull()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read the native output rate", e)
+            null
+        }
+        val resolved = rate?.takeIf { it in MIN_OUTPUT_RATE..MAX_OUTPUT_RATE } ?: FALLBACK_OUTPUT_RATE
+        Log.i(TAG, "Native output rate: ${rate ?: "unknown"} -> using $resolved Hz")
+        return resolved
     }
 
     fun stopServer() {

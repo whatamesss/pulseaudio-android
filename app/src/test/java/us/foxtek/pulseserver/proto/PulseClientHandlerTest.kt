@@ -317,6 +317,94 @@ class PulseClientHandlerTest {
     }
 
     @Test
+    fun nativeSinkRateIsAdvertisedForServerAndSink() {
+        withHarness(sinkRate = 48_000) { h ->
+            h.authV16()
+
+            h.sendCommand(command = PACommand.GET_SERVER_INFO, tag = 60)
+            val server = TagStructReader(h.readCommandFrame().payload)
+            assertEquals(PACommand.REPLY.toLong(), server.readU32())
+            assertEquals(60L, server.readU32())
+            server.readString()   // server name
+            server.readString()   // version
+            server.readString()   // user
+            server.readString()   // host
+            val (fmt, ch, rate) = server.readSampleSpec()
+            assertEquals(PAConst.SAMPLE_FORMAT, fmt)
+            assertEquals(PAConst.CHANNELS, ch)
+            assertEquals(48_000L, rate)
+
+            h.sendCommand(
+                command = PACommand.GET_SINK_INFO,
+                tag = 61,
+                body = {
+                    it.writeU32(0)
+                    it.writeString("AndroidSink")
+                }
+            )
+            val sink = TagStructReader(h.readCommandFrame().payload)
+            assertEquals(PACommand.REPLY.toLong(), sink.readU32())
+            assertEquals(61L, sink.readU32())
+            sink.readU32()        // index
+            sink.readString()     // name
+            sink.readString()     // description
+            val (sinkFmt, sinkCh, sinkRate) = sink.readSampleSpec()
+            assertEquals(PAConst.SAMPLE_FORMAT, sinkFmt)
+            assertEquals(PAConst.CHANNELS, sinkCh)
+            assertEquals(48_000L, sinkRate)
+        }
+    }
+
+    @Test
+    fun playbackDefaultsScaleWithNativeSinkRate() {
+        withHarness(sinkRate = 48_000) { h ->
+            h.authV16()
+            h.sendCommand(
+                command = PACommand.CREATE_PLAYBACK_STREAM,
+                tag = 62,
+                // Corked so no writer coroutine races the reply on slow CI VMs.
+                body = { w ->
+                    w.writeSampleSpec(PASampleFormat.S16LE, 2, 48_000)
+                    w.writeChannelMap(byteArrayOf(1, 2))
+                    w.writeU32(PAConst.INVALID_INDEX)
+                    w.writeString("AndroidSink")
+                    w.writeU32(PAConst.INVALID_INDEX)  // maxlength -> default
+                    w.writeBoolean(true)
+                    w.writeU32(0L)                     // tlength hint, ignored
+                    w.writeU32(PAConst.INVALID_INDEX)  // prebuf -> default
+                    w.writeU32(PAConst.INVALID_INDEX)  // minreq -> default
+                    w.writeU32(0L)
+                    w.writeCVolume(longArrayOf(PAConst.VOLUME_NORM, PAConst.VOLUME_NORM))
+                    repeat(7) { w.writeBoolean(false) }
+                    w.writeBoolean(false)
+                    w.writeBoolean(false)
+                    w.writeProplistStrings(mapOf("application.name" to "unit-test-client"))
+                    repeat(5) { w.writeBoolean(false) }
+                }
+            )
+
+            val bytesPerFrame = pcmBytesPerFrame(PASampleFormat.S16LE, 2)
+            val expectedTl = AudioBuffer.bytesForMillis(
+                AudioBuffer.DEFAULT_MILLIS, 48_000, bytesPerFrame
+            ).toLong()
+            val expectedPre = AudioBuffer.bytesForMillis(400, 48_000, bytesPerFrame).toLong()
+            val expectedMin = AudioBuffer.bytesForMillis(200, 48_000, bytesPerFrame).toLong()
+            val expectedMax = AudioBuffer.bytesForMillis(1_600, 48_000, bytesPerFrame).toLong()
+
+            val reply = TagStructReader(h.readCommandFrame().payload)
+            assertEquals(PACommand.REPLY.toLong(), reply.readU32())
+            assertEquals(62L, reply.readU32())
+            assertEquals(0L, reply.readU32())        // channel
+            assertEquals(0L, reply.readU32())        // sink input
+            assertEquals(expectedTl, reply.readU32()) // requested_bytes
+            assertEquals(expectedMax, reply.readU32())
+            assertEquals(expectedTl, reply.readU32()) // tlength
+            assertEquals(expectedPre, reply.readU32())
+            assertEquals(expectedMin, reply.readU32())
+        }
+    }
+
+    @Test
     fun setSourceVolumeAndMuteAreAckedWithoutEvents() {
         withHarness { h ->
             h.authV16()
@@ -514,9 +602,10 @@ class PulseClientHandlerTest {
 
     private fun withHarness(
         bufferMillis: Int = AudioBuffer.DEFAULT_MILLIS,
+        sinkRate: Int = PAConst.SAMPLE_RATE,
         block: (Harness) -> Unit
     ) {
-        val harness = Harness(bufferMillis)
+        val harness = Harness(bufferMillis, sinkRate)
         try {
             block(harness)
         } finally {
@@ -529,7 +618,10 @@ class PulseClientHandlerTest {
         ServerAudioState.sinkMuted.set(false)
     }
 
-    private class Harness(bufferMillis: Int = AudioBuffer.DEFAULT_MILLIS) {
+    private class Harness(
+        bufferMillis: Int = AudioBuffer.DEFAULT_MILLIS,
+        sinkRate: Int = PAConst.SAMPLE_RATE
+    ) {
         private val serverSocket = ServerSocket(0)
         private val clientSocket = Socket("127.0.0.1", serverSocket.localPort).apply { soTimeout = 10_000 }
         private val serverClient = serverSocket.accept()
@@ -539,7 +631,8 @@ class PulseClientHandlerTest {
             serverClient,
             { msg -> synchronized(statuses) { statuses.add(msg) } },
             scope,
-            bufferMillis
+            bufferMillis,
+            sinkRate
         )
         private val runner = thread(start = true, name = "PulseClientHandlerTest") { handler.run() }
         private val input = BufferedInputStream(clientSocket.getInputStream())

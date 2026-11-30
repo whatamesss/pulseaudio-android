@@ -1,15 +1,23 @@
 # PulseServer for Android 1.0.3
 
-Stops MPD when the device shuts down, and cleans up an output that a killed
-process left enabled.
+Advertises the TV's real output rate (so 48 kHz and above work), and stops MPD
+whenever the server stops listening.
 
 ## Highlights
 
-- **MPD is disabled during shutdown** — the service now listens for
-  `ACTION_SHUTDOWN` and `ACTION_REBOOT` (they are only delivered to registered
-  receivers) and disables the MPD output while the process and its network
-  connection still exist. `adb reboot` and the TV's power-off path no longer
-  leave MPD writing into a dead tunnel.
+- **48 kHz and above now play** — the app used to advertise a fixed 44.1 kHz
+  sink, which forced every client through a resampler and made the tunnel fail
+  when a 48 kHz stream arrived. The sink now advertises
+  `AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE` (fallback 48 kHz), and the
+  playback buffer attributes are derived from that rate. The TV still resamples
+  if its mixer differs; that is expected and handled.
+- **MPD is disabled whenever the server stops listening** — all stop paths
+  (user stop, accept-loop exit, handler error, `onDestroy`, and the shutdown
+  receiver) disable the MPD output, so it never keeps writing into a tunnel
+  that is gone. A later start re-enables it.
+- **Shutdown receiver** — `ACTION_SHUTDOWN` and `ACTION_REBOOT` are only
+  delivered to a registered runtime receiver, so the service registers one and
+  disables MPD while the process and its network connection still exist.
 - **Stale output cleanup** — the app durably records that it enabled the MPD
   output. If a process is killed or a shutdown never reaches it, the next
   service start disables that output before it starts listening again.
@@ -22,16 +30,17 @@ process left enabled.
   whether start at boot was enabled, and whether the foreground service was
   accepted. Use `adb logcat -s BootReceiver` after a reboot.
 
-## Still required on some TVs
+## Known limits
 
+- `adb reboot` and power loss bypass the Android framework, so no app code runs
+  and the shutdown receiver never fires. MPD cannot be disabled from the app in
+  that case; the stale-output cleanup handles it on the next app start, and a
+  Linux-side watchdog (`mpc disable` when the TV is unreachable) is the only
+  way to cover the dead window.
 - **Start at boot** needs the TV firmware to deliver `BOOT_COMPLETED`. Some
   Hisense/Android TV builds suppress it for sideloaded apps; PulseServer must
   also be allowed in the TV's auto-start/startup manager. A full reboot is
   required — fast-boot/standby modes may not send the broadcast.
-- If the process is killed before shutdown begins, or Wi-Fi is dropped first,
-  the app cannot reach MPD. In that case the cleanup on the next app start
-  disables the output; a Linux-side watchdog (`mpc disable`) is the only
-  guaranteed fallback during the dead window.
 
 ## Install
 
