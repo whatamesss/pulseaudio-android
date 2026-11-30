@@ -23,6 +23,8 @@ private const val TAG = "AudioPlayer"
 internal fun pcmBytesPerFrame(paFormat: Int, channels: Int): Int = when (paFormat) {
     PASampleFormat.FLOAT32LE, PASampleFormat.FLOAT32BE -> 4 * channels
     PASampleFormat.S32LE, PASampleFormat.S32BE -> 4 * channels
+    PASampleFormat.S24_32LE, PASampleFormat.S24_32BE -> 4 * channels
+    PASampleFormat.S24LE, PASampleFormat.S24BE -> 3 * channels
     else -> 2 * channels
 }
 
@@ -208,19 +210,24 @@ class AudioPlayer(
             out.array()
         }
 
-        PASampleFormat.S32LE, PASampleFormat.S32BE -> {
+        PASampleFormat.S32LE, PASampleFormat.S32BE,
+        PASampleFormat.S24_32LE, PASampleFormat.S24_32BE -> {
             val bb = ByteBuffer.wrap(pcm).order(
-                if (paFormat == PASampleFormat.S32LE)
+                if (paFormat == PASampleFormat.S32LE || paFormat == PASampleFormat.S24_32LE)
                     ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
             )
             val out = ByteBuffer.allocate(pcm.size / 2)
                 .order(ByteOrder.LITTLE_ENDIAN)
 
             while (bb.remaining() >= 4) {
+                // Top 16 bits hold the useful signal for both S32 and
+                // 24-in-32 containers.
                 out.putShort((bb.int ushr 16).toShort())
             }
             out.array()
         }
+
+        PASampleFormat.S24LE, PASampleFormat.S24BE -> s24ToS16(pcm)
 
         PASampleFormat.S16BE -> {
             val out = pcm.copyOf()
@@ -235,6 +242,27 @@ class AudioPlayer(
         }
 
         else -> pcm
+    }
+
+    /** Drop the low 8 bits of each 3-byte sample, keeping the top 16. */
+    private fun s24ToS16(pcm: ByteArray): ByteArray {
+        val out = ByteArray(pcm.size / 3 * 2)
+        var i = 0
+        var o = 0
+        while (i + 2 < pcm.size) {
+            val b0 = pcm[i].toInt() and 0xFF
+            val b1 = pcm[i + 1].toInt() and 0xFF
+            val b2 = pcm[i + 2].toInt() and 0xFF
+            val hi = if (paFormat == PASampleFormat.S24LE)
+                (b2 shl 8) or b1   // little-endian: MSB first at b2
+            else
+                (b0 shl 8) or b1   // big-endian: MSB first at b0
+            out[o] = (hi and 0xFF).toByte()
+            out[o + 1] = ((hi shr 8) and 0xFF).toByte()
+            i += 3
+            o += 2
+        }
+        return out
     }
 
     /** Blocking write, called only by the playback worker in buffered mode. */

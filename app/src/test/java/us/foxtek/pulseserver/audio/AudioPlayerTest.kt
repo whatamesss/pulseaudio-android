@@ -41,7 +41,50 @@ class AudioPlayerTest {
     fun bytesPerFrameMatchesFormats() {
         assertEquals(8, pcmBytesPerFrame(PASampleFormat.FLOAT32LE, 2))
         assertEquals(8, pcmBytesPerFrame(PASampleFormat.S32BE, 2))
+        assertEquals(8, pcmBytesPerFrame(PASampleFormat.S24_32LE, 2))
+        assertEquals(6, pcmBytesPerFrame(PASampleFormat.S24LE, 2))
+        assertEquals(6, pcmBytesPerFrame(PASampleFormat.S24BE, 2))
         assertEquals(4, pcmBytesPerFrame(PASampleFormat.S16LE, 2))
+    }
+
+    @Test
+    fun toS16Converts24BitLittleEndian() {
+        val player = AudioPlayer(48_000, 1, PASampleFormat.S24LE)
+        val input = byteArrayOf(
+            0x00, 0xFF.toByte(), 0x7F,   //  0x7FFF00
+            0x00, 0xFF.toByte(), 0xFF.toByte() // -0x000100
+        )
+        val out = invokeToS16(player, input)
+        val shorts = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(0x7FFF, shorts.short.toInt())
+        assertEquals(-1, shorts.short.toInt())
+    }
+
+    @Test
+    fun toS16Converts24BitBigEndian() {
+        val player = AudioPlayer(96_000, 1, PASampleFormat.S24BE)
+        val input = byteArrayOf(
+            0x7F, 0xFF.toByte(), 0x00,   //  0x7FFF00
+            0xFF.toByte(), 0xFF.toByte(), 0x00 // -0x000100
+        )
+        val out = invokeToS16(player, input)
+        val shorts = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(0x7FFF, shorts.short.toInt())
+        assertEquals(-1, shorts.short.toInt())
+    }
+
+    @Test
+    fun toS16Converts24In32Container() {
+        val player = AudioPlayer(48_000, 1, PASampleFormat.S24_32LE)
+        val input = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x7FFF0000)
+            .putInt(0x80000000.toInt())
+            .array()
+
+        val out = invokeToS16(player, input)
+        val shorts = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(0x7FFF, shorts.short.toInt())
+        assertEquals(0x8000.toShort().toInt(), shorts.short.toInt())
     }
 
     @Test

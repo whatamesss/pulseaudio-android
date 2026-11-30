@@ -32,6 +32,10 @@ object PASampleFormat {
     const val FLOAT32BE = 6
     const val S32LE    = 7
     const val S32BE    = 8
+    const val S24LE    = 9
+    const val S24BE    = 10
+    const val S24_32LE = 11
+    const val S24_32BE = 12
 }
 
 /** PulseAudio command enum values */
@@ -115,7 +119,10 @@ object PAError {
     const val NO_ENTITY   = 5
     const val CONNECTION_REFUSED = 6
     const val AUTHKEY     = 9
-    const val NOT_SUPPORTED = 14
+    // 14 is PA_ERR_MODINIT, not NOT_SUPPORTED. Sending 14 made every
+    // rejected stream surface to the client as "Module initialization failed".
+    const val MODINIT     = 14
+    const val NOT_SUPPORTED = 19
 }
 
 /** PA_SUBSCRIPTION_EVENT facility values (low 4 bits of event type) */

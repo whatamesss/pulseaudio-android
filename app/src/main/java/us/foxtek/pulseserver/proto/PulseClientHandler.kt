@@ -12,8 +12,23 @@ import java.net.Socket
 
 private const val TAG = "PulseClientHandler"
 
-// Buffer attributes in milliseconds, scaled to the sink rate at construction.
-private const val TL_MS = 800        // tlength
+private val FORMAT_NAMES = mapOf(
+    PASampleFormat.U8 to "u8",
+    PASampleFormat.ALAW to "alaw",
+    PASampleFormat.ULAW to "ulaw",
+    PASampleFormat.S16LE to "s16le",
+    PASampleFormat.S16BE to "s16be",
+    PASampleFormat.FLOAT32LE to "float32le",
+    PASampleFormat.FLOAT32BE to "float32be",
+    PASampleFormat.S32LE to "s32le",
+    PASampleFormat.S32BE to "s32be",
+    PASampleFormat.S24LE to "s24le",
+    PASampleFormat.S24BE to "s24be",
+    PASampleFormat.S24_32LE to "s24_32le",
+    PASampleFormat.S24_32BE to "s24_32be",
+)
+
+// Buffer attribute fallbacks in milliseconds, scaled to the stream rate.
 private const val PREBUF_MS = 400    // prebuf
 private const val MINREQ_MS = 200    // minreq
 private const val MAXLENGTH_MS = 1600 // maxlength
@@ -48,12 +63,6 @@ class PulseClientHandler(
     private val output = BufferedOutputStream(socket.getOutputStream())
     private val writeLock = Object()
 
-    private val bytesPerFrame = pcmBytesPerFrame(PAConst.SAMPLE_FORMAT, PAConst.CHANNELS)
-    private val defaultTlength = AudioBuffer.bytesForMillis(TL_MS, sinkRate, bytesPerFrame).toLong()
-    private val defaultPrebuf = AudioBuffer.bytesForMillis(PREBUF_MS, sinkRate, bytesPerFrame).toLong()
-    private val defaultMinreq = AudioBuffer.bytesForMillis(MINREQ_MS, sinkRate, bytesPerFrame).toLong()
-    private val defaultMaxlength = AudioBuffer.bytesForMillis(MAXLENGTH_MS, sinkRate, bytesPerFrame).toLong()
-
     // Negotiated protocol version (filled in during AUTH)
     private var clientVersion = 0
 
@@ -64,8 +73,8 @@ class PulseClientHandler(
 
     // Credit tracking for playback: how many bytes the client is allowed to write
     private var playbackCredit  = 0L
-    private var playbackTlength = defaultTlength
-    private var playbackMinreq  = defaultMinreq
+    private var playbackTlength = 0L
+    private var playbackMinreq  = 0L
     private var playbackCorked  = false
 
     // Volume state is shared across all connections via ServerAudioState
@@ -250,14 +259,15 @@ class PulseClientHandler(
 
         Log.i(
             TAG,
-            "CREATE_PLAYBACK: format=$format ch=$channels rate=$rate " +
-                "corked=$corked buffer=${bufferMillis}ms"
+            "CREATE_PLAYBACK: format=${formatName(format)}($format) ch=$channels " +
+                "rate=$rate corked=$corked buffer=${bufferMillis}ms"
         )
 
         val actualRate   = if (rate > 0 && rate <= 192000) rate.toInt() else sinkRate
         val actualFormat = format
         if (!isSupportedPlaybackFormat(actualFormat) || channels !in 1..2) {
             Log.w(TAG, "Unsupported playback format=$actualFormat ch=$channels")
+            onStatus("Rejected stream: ${formatName(actualFormat)} ${rate}Hz ${channels}ch")
             sendError(tag, PAError.NOT_SUPPORTED)
             return
         }
@@ -270,12 +280,15 @@ class PulseClientHandler(
         // credit agree. A small queue fed by a large client burst is what
         // makes audio hiccup and skip.
         val bytesPerFrame = pcmBytesPerFrame(actualFormat, channels)
+        fun bytesFor(ms: Int): Long =
+            AudioBuffer.bytesForMillis(ms, actualRate, bytesPerFrame).toLong()
+
         val clientPre = if (prebuf > 0 && prebuf != PAConst.INVALID_INDEX)
-            prebuf else defaultPrebuf
+            prebuf else bytesFor(PREBUF_MS)
         val clientMin = if (minreq > 0 && minreq != PAConst.INVALID_INDEX)
-            minreq else defaultMinreq
+            minreq else bytesFor(MINREQ_MS)
         val clientMax = if (maxlength > 0 && maxlength != PAConst.INVALID_INDEX)
-            maxlength else defaultMaxlength
+            maxlength else bytesFor(MAXLENGTH_MS)
 
         val minreqMs = AudioBuffer.millisForBytes(clientMin, actualRate, bytesPerFrame)
         val effectiveBufferMs = maxOf(AudioBuffer.clampMillis(bufferMillis), minreqMs)
@@ -333,7 +346,7 @@ class PulseClientHandler(
         // Periodically send REQUEST frames to solicit more audio from client
         startPlaybackRequestLoop(chanId)
 
-        onStatus("Playback stream created (speaker active)")
+        onStatus("Playing ${formatName(actualFormat)} ${actualRate}Hz ${channels}ch")
     }
 
     private fun rejectRecordStream(tag: Long) {
@@ -410,9 +423,14 @@ class PulseClientHandler(
     private fun isSupportedPlaybackFormat(format: Int): Boolean = when (format) {
         PASampleFormat.S16LE, PASampleFormat.S16BE,
         PASampleFormat.S32LE, PASampleFormat.S32BE,
+        PASampleFormat.S24LE, PASampleFormat.S24BE,
+        PASampleFormat.S24_32LE, PASampleFormat.S24_32BE,
         PASampleFormat.FLOAT32LE, PASampleFormat.FLOAT32BE -> true
         else -> false
     }
+
+    private fun formatName(format: Int): String =
+        FORMAT_NAMES[format] ?: "unknown($format)"
 
     private fun stopPlaybackStream() {
         playbackRequestJob?.cancel()

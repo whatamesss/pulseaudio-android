@@ -18,6 +18,7 @@ import java.net.Socket
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
+@Suppress("LargeClass")
 class PulseClientHandlerTest {
 
     @Test
@@ -405,6 +406,101 @@ class PulseClientHandlerTest {
     }
 
     @Test
+    fun createPlaybackAccepts24Bit48kStream() {
+        withHarness(bufferMillis = 500) { h ->
+            h.authV16()
+            h.sendCommand(
+                command = PACommand.CREATE_PLAYBACK_STREAM,
+                tag = 43,
+                body = {
+                    writePlaybackCreateBodyV16(
+                        it,
+                        corked = true,
+                        format = PASampleFormat.S24_32LE,
+                        rate = 48_000
+                    )
+                }
+            )
+
+            val reply = TagStructReader(h.readCommandFrame().payload)
+            assertEquals(PACommand.REPLY.toLong(), reply.readU32())
+            assertEquals(43L, reply.readU32())
+            reply.readU32()  // channel
+            reply.readU32()  // sink input
+            reply.readU32()  // requested bytes
+            reply.readU32()  // maxlength
+            reply.readU32()  // tlength
+            reply.readU32()  // prebuf
+            reply.readU32()  // minreq
+
+            val (fmt, ch, rate) = reply.readSampleSpec()
+            assertEquals(PASampleFormat.S24_32LE, fmt)
+            assertEquals(2, ch)
+            assertEquals(48_000L, rate)
+        }
+    }
+
+    @Test
+    fun createPlaybackAcceptsFloat32At96k() {
+        withHarness(bufferMillis = 500) { h ->
+            h.authV16()
+            h.sendCommand(
+                command = PACommand.CREATE_PLAYBACK_STREAM,
+                tag = 44,
+                body = {
+                    writePlaybackCreateBodyV16(
+                        it,
+                        corked = true,
+                        format = PASampleFormat.FLOAT32LE,
+                        rate = 96_000
+                    )
+                }
+            )
+
+            val reply = TagStructReader(h.readCommandFrame().payload)
+            assertEquals(PACommand.REPLY.toLong(), reply.readU32())
+            assertEquals(44L, reply.readU32())
+            reply.readU32()
+            reply.readU32()
+            reply.readU32()
+            reply.readU32()
+            reply.readU32()
+            reply.readU32()
+            reply.readU32()
+
+            val (fmt, ch, rate) = reply.readSampleSpec()
+            assertEquals(PASampleFormat.FLOAT32LE, fmt)
+            assertEquals(2, ch)
+            assertEquals(96_000L, rate)
+        }
+    }
+
+    @Test
+    fun unsupportedFormatReportsNotSupportedNotModinit() {
+        withHarness { h ->
+            h.authV16()
+            h.sendCommand(
+                command = PACommand.CREATE_PLAYBACK_STREAM,
+                tag = 45,
+                body = {
+                    writePlaybackCreateBodyV16(
+                        it,
+                        corked = true,
+                        format = PASampleFormat.U8
+                    )
+                }
+            )
+
+            val reply = TagStructReader(h.readCommandFrame().payload)
+            assertEquals(PACommand.ERROR.toLong(), reply.readU32())
+            assertEquals(45L, reply.readU32())
+            // PA_ERR_NOTSUPPORTED is 19; 14 is PA_ERR_MODINIT ("Module
+            // initialization failed"), which is what the client used to see.
+            assertEquals(19L, reply.readU32())
+        }
+    }
+
+    @Test
     fun setSourceVolumeAndMuteAreAckedWithoutEvents() {
         withHarness { h ->
             h.authV16()
@@ -553,8 +649,13 @@ class PulseClientHandlerTest {
         return (hi shl 32) or lo
     }
 
-    private fun writePlaybackCreateBodyV16(w: TagStructWriter, corked: Boolean) {
-        w.writeSampleSpec(PASampleFormat.S16LE, 2, 44_100)
+    private fun writePlaybackCreateBodyV16(
+        w: TagStructWriter,
+        corked: Boolean,
+        format: Int = PASampleFormat.S16LE,
+        rate: Long = 44_100
+    ) {
+        w.writeSampleSpec(format, 2, rate)
         w.writeChannelMap(byteArrayOf(1, 2))
         w.writeU32(PAConst.INVALID_INDEX)
         w.writeString("AndroidSink")
