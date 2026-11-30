@@ -476,6 +476,56 @@ class PulseClientHandlerTest {
     }
 
     @Test
+    fun flushRestoresWriteCredit() {
+        withHarness(bufferMillis = 200) { h ->
+            h.authV16()
+            h.sendCommand(
+                command = PACommand.CREATE_PLAYBACK_STREAM,
+                tag = 46,
+                body = { writePlaybackCreateBodyV16(it, corked = true) }
+            )
+
+            val create = TagStructReader(h.readCommandFrame().payload)
+            assertEquals(PACommand.REPLY.toLong(), create.readU32())
+            assertEquals(46L, create.readU32())
+            assertEquals(0L, create.readU32())          // channel
+            create.readU32()                            // sink input
+            val requested = create.readU32()             // initial credit
+            create.readU32()                            // maxlength
+            val tlength = create.readU32()
+            create.readU32()                            // prebuf
+            create.readU32()                            // minreq
+
+            assertEquals(tlength, requested)
+
+            // The client uses up every byte of credit. The stream is corked,
+            // so the writer does not consume the queued PCM.
+            h.sendAudio(channel = 0, payload = ByteArray(requested.toInt()))
+            h.sendCommand(command = PACommand.FLUSH_PLAYBACK_STREAM, tag = 47) {
+                it.writeU32(0)
+            }
+
+            assertReplyTag(h.readCommandFrame(), 47)
+
+            var granted = -1L
+            repeat(5) {
+                if (granted >= 0) return@repeat
+                val frame = h.readCommandFrame()
+                val r = TagStructReader(frame.payload)
+                if (r.readU32() == PACommand.REQUEST.toLong()) {
+                    r.readU32()  // tag
+                    assertEquals(0L, r.readU32())  // channel
+                    granted = r.readU32()
+                }
+            }
+
+            // Flushing dropped a full buffer. Without a fresh REQUEST the
+            // client stays at zero writable bytes and playback stalls.
+            assertEquals(tlength, granted)
+        }
+    }
+
+    @Test
     fun unsupportedFormatReportsNotSupportedNotModinit() {
         withHarness { h ->
             h.authV16()
@@ -759,6 +809,10 @@ class PulseClientHandlerTest {
             w.writeU32(tag)
             body(w)
             PulseFrame.command(w.toByteArray()).writeTo(output)
+        }
+
+        fun sendAudio(channel: Int, payload: ByteArray) {
+            PulseFrame.audio(channel, payload).writeTo(output)
         }
 
         fun readCommandFrame(): PulseFrame {

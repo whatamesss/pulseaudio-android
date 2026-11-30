@@ -15,10 +15,11 @@ import kotlinx.coroutines.runInterruptible
 import us.foxtek.pulseserver.proto.PASampleFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 private const val TAG = "AudioPlayer"
+
+/** Small enough that a flush abandons stale audio quickly. */
+private const val WRITE_CHUNK_BYTES = 4 * 1024
 
 internal fun pcmBytesPerFrame(paFormat: Int, channels: Int): Int = when (paFormat) {
     PASampleFormat.FLOAT32LE, PASampleFormat.FLOAT32BE -> 4 * channels
@@ -51,6 +52,13 @@ class AudioPlayer(
     /** Set by stop(): the worker releases the track once its write/wait returns. */
     @Volatile
     private var releasePending = false
+
+    /** Incremented by flush() so an in-flight write stops writing old audio. */
+    @Volatile
+    private var flushGeneration = 0L
+
+    @Volatile
+    private var writing = false
 
     @Volatile
     private var volume = 1f
@@ -134,21 +142,36 @@ class AudioPlayer(
 
     fun droppedFrames(): Long = pcmQueue?.droppedFrames?.get() ?: 0L
 
-    /** Drop buffered audio without touching the AudioTrack (PA FLUSH). */
+    /** Drop buffered audio, including the data already handed to AudioTrack. */
     fun flush() {
+        flushGeneration++
         pcmQueue?.clear()
+
+        track?.let {
+            try {
+                val wasPlaying = it.playState == AudioTrack.PLAYSTATE_PLAYING
+                it.pause()
+                it.flush()
+                if (wasPlaying && !playbackPaused) {
+                    it.play()
+                }
+                Unit
+            } catch (e: Exception) {
+                Log.w(TAG, "flush track: ${e.message}")
+            }
+        }
     }
 
     /**
      * Wait until the queue has been consumed by the writer, or [timeoutMs]
-     * elapses. Returns true when the queue is empty.
+     * elapses. Returns true when the queue is empty and no write is in flight.
      */
     fun awaitDrained(timeoutMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
-        while (queuedBytes() > 0 && System.currentTimeMillis() < deadline) {
+        while ((queuedBytes() > 0 || writing) && System.currentTimeMillis() < deadline) {
             Thread.sleep(5)
         }
-        return queuedBytes() == 0
+        return queuedBytes() == 0 && !writing
     }
 
     fun pause() {
@@ -210,19 +233,34 @@ class AudioPlayer(
             out.array()
         }
 
-        PASampleFormat.S32LE, PASampleFormat.S32BE,
-        PASampleFormat.S24_32LE, PASampleFormat.S24_32BE -> {
+        PASampleFormat.S32LE, PASampleFormat.S32BE -> {
             val bb = ByteBuffer.wrap(pcm).order(
-                if (paFormat == PASampleFormat.S32LE || paFormat == PASampleFormat.S24_32LE)
+                if (paFormat == PASampleFormat.S32LE)
                     ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
             )
             val out = ByteBuffer.allocate(pcm.size / 2)
                 .order(ByteOrder.LITTLE_ENDIAN)
 
             while (bb.remaining() >= 4) {
-                // Top 16 bits hold the useful signal for both S32 and
-                // 24-in-32 containers.
+                // S32 uses all 32 bits; keep the most significant 16.
                 out.putShort((bb.int ushr 16).toShort())
+            }
+            out.array()
+        }
+
+        PASampleFormat.S24_32LE, PASampleFormat.S24_32BE -> {
+            val bb = ByteBuffer.wrap(pcm).order(
+                if (paFormat == PASampleFormat.S24_32LE)
+                    ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
+            )
+            val out = ByteBuffer.allocate(pcm.size / 2)
+                .order(ByteOrder.LITTLE_ENDIAN)
+
+            while (bb.remaining() >= 4) {
+                // PulseAudio's S24_32 formats store the 24-bit sample in the
+                // *least* significant 24 bits (the top byte is sign
+                // extension), so bits 8..23 are the ones we need.
+                out.putShort((bb.int shr 8).toShort())
             }
             out.array()
         }
@@ -268,32 +306,57 @@ class AudioPlayer(
     /** Blocking write, called only by the playback worker in buffered mode. */
     fun write(pcm: ByteArray) {
         val t = track ?: return
-        if (t.playState != AudioTrack.PLAYSTATE_PLAYING) return
+        if (playbackPaused || t.playState != AudioTrack.PLAYSTATE_PLAYING) return
 
+        val generation = flushGeneration
         val s16 = toS16(pcm)
-        var offset = 0
-        var writing = true
+        writing = true
 
-        while (offset < s16.size && writing) {
-            val n = t.write(s16, offset, s16.size - offset)
-            if (n > 0) {
-                offset += n
-            } else {
-                writing = false
-                if (n < 0) Log.w(TAG, "AudioTrack write error $n")
-            }
+        try {
+            writeChunks(t, s16, generation)
+        } finally {
+            writing = false
         }
     }
 
+    /**
+     * Write in small chunks so a flush (or stop) can abandon the remainder of
+     * a large network frame within a few milliseconds.
+     */
+    private fun writeChunks(track: AudioTrack, pcm: ByteArray, generation: Long) {
+        var offset = 0
+        while (offset < pcm.size &&
+            generation == flushGeneration &&
+            !releasePending
+        ) {
+            val length = minOf(WRITE_CHUNK_BYTES, pcm.size - offset)
+            val n = track.write(pcm, offset, length)
+            if (n <= 0) {
+                if (n < 0) Log.w(TAG, "AudioTrack write error $n")
+                return
+            }
+            offset += n
+        }
+    }
+
+    /**
+     * Stop playback without blocking the caller.
+     *
+     * The protocol read thread calls this when a client deletes a stream or
+     * creates a new one. Waiting for [AudioTrack.write] there held up command
+     * processing for up to a second, so the track is released by the writer
+     * job as soon as its current native call returns.
+     */
     fun stop() {
         playbackPaused = true
         releasePending = true
+        flushGeneration++
         pcmQueue?.clear()
         pcmQueue = null
 
-        // Silence the output before waiting for the writer. A worker blocked
+        // Silence the output before the writer returns. A worker blocked
         // inside AudioTrack.write() would otherwise keep playing until its
-        // buffer drains, even though stop() was already called.
+        // buffer drains.
         track?.let {
             try {
                 it.pause()
@@ -305,32 +368,22 @@ class AudioPlayer(
 
         val job = playbackJob
         playbackJob = null
-        if (job != null) {
-            cancelAndAwait(job, 1_000L)
+        if (job == null) {
+            releaseTrack()
+        } else {
+            job.invokeOnCompletion { releaseTrack() }
+            job.cancel()
+            if (job.isCompleted) releaseTrack()
         }
-
-        // The worker releases the track itself if it was inside write() when
-        // the join timed out; releasing here would race with the native call.
-        if (job == null || job.isCompleted) releaseTrack()
         Log.i(TAG, "AudioTrack stopped")
     }
 
     private fun stopWorker() {
         val job = playbackJob ?: return
         playbackJob = null
-        cancelAndAwait(job, 1_000L)
-    }
-
-    /**
-     * Cancel [job] and wait for it without suspending. A plain [Job.join]
-     * inside runBlocking would inherit a cancelled caller and return before
-     * the worker released AudioTrack, which left audio playing after Stop.
-     */
-    private fun cancelAndAwait(job: Job, timeoutMs: Long) {
-        val latch = CountDownLatch(1)
-        job.invokeOnCompletion { latch.countDown() }
+        releasePending = true
+        job.invokeOnCompletion { releaseTrack() }
         job.cancel()
-        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
     }
 
     @Synchronized

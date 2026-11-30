@@ -71,11 +71,11 @@ class PulseClientHandler(
 
     private var audioPlayer: AudioPlayer? = null
 
-    // Credit tracking for playback: how many bytes the client is allowed to write
-    private var playbackCredit  = 0L
-    private var playbackTlength = 0L
-    private var playbackMinreq  = 0L
-    private var playbackCorked  = false
+    // Credit tracking for playback: how many bytes the client is allowed to
+    // write, based on the free space in the playback queue.
+    private val creditLock = Object()
+    private var playbackCredit: PlaybackCredit? = null
+    private var playbackCorked = false
 
     // Volume state is shared across all connections via ServerAudioState
     private var playbackRequestJob: Job? = null
@@ -310,10 +310,9 @@ class PulseClientHandler(
         player.startBuffered(scope, effectiveBufferMs)
         if (corked) player.pause()
 
-        val initialCredit = actualTl
-        playbackCredit  = initialCredit
-        playbackTlength = actualTl
-        playbackMinreq  = actualMin
+        val credit = PlaybackCredit(actualTl, actualMin)
+        val initialCredit = credit.outstanding
+        synchronized(creditLock) { playbackCredit = credit }
 
         val w = TagStructWriter()
         w.writeU32(PACommand.REPLY.toLong())
@@ -405,15 +404,30 @@ class PulseClientHandler(
     private fun handleFlushPlayback(r: TagStructReader, tag: Long) {
         r.readU32()  // channel index
         audioPlayer?.flush()
-        playbackCredit = playbackTlength
+
+        val channelId = playbackChannelId
+        val grant = synchronized(creditLock) { playbackCredit?.onFlush() ?: 0L }
         sendReply(tag)
+        if (channelId != null && grant > 0) sendRequest(channelId, grant)
     }
 
     private fun handleDrainPlayback(r: TagStructReader, tag: Long) {
         r.readU32()  // channel index
-        val drained = audioPlayer?.awaitDrained(2_000L) ?: true
-        if (!drained) Log.w(TAG, "DRAIN timed out with audio still queued")
-        sendReply(tag)
+        val player = audioPlayer
+        if (player == null) {
+            sendReply(tag)
+            return
+        }
+
+        // Draining can take seconds. Never block the protocol read thread:
+        // while it is blocked the client cannot send audio or get a reply,
+        // which is exactly the stall seen when an output is switched.
+        scope.launch(Dispatchers.IO) {
+            val drained = player.awaitDrained(2_000L)
+            if (!drained) Log.w(TAG, "DRAIN timed out with audio still queued")
+            runCatching { sendReply(tag) }
+                .onFailure { Log.w(TAG, "Could not acknowledge DRAIN", it) }
+        }
     }
 
     private fun sinkGain(): Float =
@@ -435,9 +449,10 @@ class PulseClientHandler(
     private fun stopPlaybackStream() {
         playbackRequestJob?.cancel()
         playbackRequestJob = null
+        playbackChannelId = null
+        synchronized(creditLock) { playbackCredit = null }
         audioPlayer?.stop()
         audioPlayer = null
-        playbackChannelId = null
     }
 
     private fun handleDeletePlayback(r: TagStructReader, tag: Long) {
@@ -586,15 +601,14 @@ class PulseClientHandler(
 
     private fun handleAudioFrame(frame: PulseFrame) {
         val playbackChan = playbackChannelId
-        if (playbackChan != null && frame.channel == playbackChan.toLong()) {
-            audioPlayer?.enqueue(frame.payload)
-            playbackCredit -= frame.payload.size
-            // Replenish credit when it drops below minreq so the client
-            // keeps sending without waiting for the next REQUEST
-            if (playbackCredit < playbackMinreq) {
-                val refill = playbackTlength
-                sendRequest(playbackChan, refill)
-                playbackCredit += refill
+        val player = audioPlayer
+        if (playbackChan != null && player != null &&
+            frame.channel == playbackChan.toLong()
+        ) {
+            if (player.enqueue(frame.payload)) {
+                synchronized(creditLock) {
+                    playbackCredit?.onBytesReceived(frame.payload.size.toLong())
+                }
             }
         } else {
             Log.w(TAG, "Audio frame on unknown channel ${frame.channel}")
@@ -606,18 +620,23 @@ class PulseClientHandler(
     private fun startPlaybackRequestLoop(channelId: Int) {
         playbackRequestJob?.cancel()
         playbackRequestJob = scope.launch {
-            // Underflow guard: if credit goes stale (e.g. client paused),
-            // send a REQUEST every 50ms to wake it up.
-            delay(200L)
-            while (isActive && socket.isConnected && !socket.isClosed) {
+            // The client may write only as much as the server has requested.
+            // Credit is granted from queue space as the writer consumes PCM,
+            // never merely because bytes arrived on the socket.
+            while (isActive && !socket.isClosed) {
                 delay(50L)
-                if (audioPlayer != null && !playbackCorked && playbackCredit <= 0) {
-                    val refill = playbackTlength
-                    sendRequest(channelId, refill)
-                    playbackCredit += refill
-                }
+                if (!playbackCorked) replenishCredit(channelId)
             }
         }
+    }
+
+    private fun replenishCredit(channelId: Int) {
+        val player = audioPlayer ?: return
+        val queued = player.queuedBytes().toLong()
+        val grant = synchronized(creditLock) {
+            playbackCredit?.request(queued) ?: 0L
+        }
+        if (grant > 0) sendRequest(channelId, grant)
     }
 
     // ─── Wire helpers ─────────────────────────────────────────────────────────
@@ -641,7 +660,9 @@ class PulseClientHandler(
     private fun sendRequest(channelId: Int, bytes: Long) {
         val w = TagStructWriter()
         w.writeU32(PACommand.REQUEST.toLong())
-        w.writeU32(0L)  // tag = 0 for server-push
+        // Server-initiated commands use PA_INVALID_INDEX, like PulseAudio's
+        // own native protocol server.
+        w.writeU32(PAConst.INVALID_INDEX)
         w.writeU32(channelId.toLong())
         w.writeU32(bytes)
         sendCommand(w.toByteArray())

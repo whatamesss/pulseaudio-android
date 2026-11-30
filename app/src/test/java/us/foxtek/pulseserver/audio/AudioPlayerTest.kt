@@ -76,15 +76,19 @@ class AudioPlayerTest {
     @Test
     fun toS16Converts24In32Container() {
         val player = AudioPlayer(48_000, 1, PASampleFormat.S24_32LE)
-        val input = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(0x7FFF0000)
-            .putInt(0x80000000.toInt())
+        val input = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x007FFFFF)               // +8388607
+            .putInt(0xFF800000.toInt())       // -8388608
+            .putInt(0x00010000)               // +65536
             .array()
 
         val out = invokeToS16(player, input)
         val shorts = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(0x7FFF, shorts.short.toInt())
         assertEquals(0x8000.toShort().toInt(), shorts.short.toInt())
+        // S24_32 is LSB-aligned. Reading bits 16..31 instead (the old bug)
+        // turned this sample into 1, i.e. near silence.
+        assertEquals(0x0100, shorts.short.toInt())
     }
 
     @Test

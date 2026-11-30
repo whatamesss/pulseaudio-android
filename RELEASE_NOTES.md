@@ -1,28 +1,43 @@
-# PulseServer for Android 1.0.4
+# PulseServer for Android 1.0.5
 
-Plays 24-bit and float32 streams, and everything up to 96 kHz.
+Makes 24-bit streams audible and removes the pause when switching sources.
 
-## Highlights
+## Fixes
 
-- **24-bit formats are no longer rejected** — S24LE, S24BE, S24_32LE and
-  S24_32BE streams are accepted and converted to the 16-bit track Android
-  plays. High-resolution FLAC (the usual 48 kHz and 96 kHz material) uses one
-  of these containers, which is why 44.1 kHz 16-bit played but 48 kHz did not.
-- **Correct error code** — a rejected stream was reported as PulseAudio error
-  14, which is `PA_ERR_MODINIT` ("Module initialization failed"). It now
-  reports `PA_ERR_NOTSUPPORTED` (19), so a real rejection is no longer
-  disguised as a module failure on the MPD side.
-- **Float32 and 96 kHz** — float32 is converted per frame instead of being
-  fed to the track raw, and the stream rate is passed to `AudioTrack`
-  unchanged, so 48 kHz and 96 kHz are played at their own rate. Android
-  resamples to the device mixer only when it has to.
-- **The stream's real format is visible** — the status line and notification
-  now show `Playing s24_32le 48000Hz 2ch`, and a rejection shows
-  `Rejected stream: ...`, so a format problem is identifiable without
-  `logcat`.
-- **Native sink rate** — the advertised sink still uses the device's native
-  output rate (`PROPERTY_OUTPUT_SAMPLE_RATE`, fallback 48 kHz), so a tunnel
-  client does not pin the sink to 44.1 kHz.
+- **24-bit audio at full level** — PulseAudio's S24_32 formats keep the
+  24-bit sample in the *least* significant 24 bits of each 32-bit word. The
+  1.0.4 conversion read the top bits instead, so 24-bit streams opened but
+  played almost silently. The conversion now shifts by 8 bits, and the
+  regression test uses samples whose top and bottom halves differ so the
+  mistake cannot return unnoticed.
+- **Source switching resumes immediately** — write credit is now granted
+  from the free space in the playback queue rather than from bytes that
+  merely arrived on the socket. A burst of audio can no longer overfill the
+  queue while libpulse believes it still has room.
+- **Flush no longer starves the client** — `FLUSH_PLAYBACK_STREAM` now sends
+  a fresh `REQUEST` after the reply. Previously the server reset its own
+  credit counter, but libpulse had already zeroed `requested_bytes`, so the
+  client waited forever (the "one second of audio, long pause" pattern).
+- **Draining and teardown do not block reads** — `DRAIN_PLAYBACK_STREAM` is
+  acknowledged from a background coroutine, and deleting a stream no longer
+  waits for `AudioTrack.write` on the protocol thread. While that thread was
+  blocked the client could not send audio or receive a reply.
+- **Stale audio is dropped quickly** — writes are split into 4 KiB chunks,
+  and a flush invalidates the in-flight chunk and flushes the `AudioTrack`
+  itself, so discarded audio stops within milliseconds instead of playing
+  out the old buffer.
+- **Server-push frames use the right tag** — `REQUEST` frames now carry
+  `PA_INVALID_INDEX` as their tag, matching PulseAudio's native server.
+
+## Kept from 1.0.4
+
+- S24LE, S24BE, S24_32LE and S24_32BE streams are accepted, and float32 and
+  everything up to 96 kHz are converted and played at the stream's own rate.
+- A rejected stream reports `PA_ERR_NOTSUPPORTED` (19) instead of
+  `PA_ERR_MODINIT` (14).
+- The status line and notification show the real stream format, e.g.
+  `Playing s24_32le 48000Hz 2ch`.
+- The advertised sink uses the device's native output rate.
 
 ## Known limits
 
@@ -36,5 +51,5 @@ Plays 24-bit and float32 streams, and everything up to 96 kHz.
 
 ## Install
 
-Download `pulseserver-1.0.4-release.apk` and sideload it. The app requires
+Download `pulseserver-1.0.5-release.apk` and sideload it. The app requires
 Android 8.0 (API 26) or later.
