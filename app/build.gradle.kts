@@ -19,7 +19,7 @@ val keystoreProperties = Properties().apply {
 
 // Bump both values together, then tag the release (see README → Releases).
 val appVersionCode = 6
-val appVersionName = "1.0.4"
+val appVersionName = "1.0.3"
 
 android {
     namespace = "us.foxtek.pulseserver"

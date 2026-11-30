@@ -1,4 +1,4 @@
-# PulseServer for Android 1.0.4
+# PulseServer for Android 1.0.3
 
 Stops MPD when the device shuts down, and cleans up an output that a killed
 process left enabled.
@@ -35,5 +35,5 @@ process left enabled.
 
 ## Install
 
-Download `pulseserver-1.0.4-release.apk` and sideload it. The app requires
+Download `pulseserver-1.0.3-release.apk` and sideload it. The app requires
 Android 8.0 (API 26) or later.
